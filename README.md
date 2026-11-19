@@ -3,6 +3,8 @@
 [Download the latest release](https://github.com/aarkue/ocpq/releases/latest), or see
 [ocpq.aarkue.eu](https://ocpq.aarkue.eu) for guides, examples, and documentation.
 
+OCPQ is used in teaching and research at the [Chair of Process and Data Science (PADS), RWTH Aachen University](https://www.pads.rwth-aachen.de/cms/pads/Forschung/Software/In-House-Development/~bwjubt/OCPQ-Object-Centric-Process-Querying-/lidx/1/).
+
 ## Installation
 
 Installers are cross-compiled for each release and published at
