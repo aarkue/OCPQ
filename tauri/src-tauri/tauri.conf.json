@@ -27,6 +27,11 @@
       "certificateThumbprint": null,
       "digestAlgorithm": "sha256",
       "timestampUrl": "",
+      "wix": {
+        "template": "./windows/main.wxs",
+        "bannerPath": "./windows/banner.bmp",
+        "dialogImagePath": "./windows/dialog.bmp"
+      },
       "nsis": {
         "installerIcon": "./icons/icon.ico",
         "displayLanguageSelector": true

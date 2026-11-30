@@ -1,0 +1,575 @@
+<!--
+  OCPQ: Copy of Tauri's WiX template (tauri-cli v2.12.1,
+  crates/tauri-bundler/src/bundle/windows/msi/main.wxs), turned into a dual-purpose package:
+  it installs per-user without admin rights by default (into %LOCALAPPDATA%\Programs\OCPQ),
+  and per-machine (into Program Files) with `msiexec /i OCPQ.msi ALLUSERS=1` from an
+  elevated prompt. See https://learn.microsoft.com/en-us/windows/win32/msi/single-package-authoring
+  All changes against the upstream file are marked with "OCPQ:" comments.
+-->
+<?if $(sys.BUILDARCH)="x86"?>
+    <?define Win64 = "no" ?>
+    <?define PlatformProgramFilesFolder = "ProgramFilesFolder" ?>
+<?elseif $(sys.BUILDARCH)="x64"?>
+    <?define Win64 = "yes" ?>
+    <?define PlatformProgramFilesFolder = "ProgramFiles64Folder" ?>
+<?elseif $(sys.BUILDARCH)="arm64"?>
+    <?define Win64 = "yes" ?>
+    <?define PlatformProgramFilesFolder = "ProgramFiles64Folder" ?>
+<?else?>
+    <?error Unsupported value of sys.BUILDARCH=$(sys.BUILDARCH)?>
+<?endif?>
+
+<Wix xmlns="http://schemas.microsoft.com/wix/2006/wi">
+    <Product
+            Id="*"
+            Name="{{product_name}}"
+            UpgradeCode="{{upgrade_code}}"
+            Language="!(loc.TauriLanguage)"
+            Manufacturer="{{manufacturer}}"
+            Version="{{version}}">
+
+        <Package Id="*"
+                 Keywords="Installer"
+                 InstallerVersion="500"
+                 Languages="0"
+                 Compressed="yes"
+                 SummaryCodepage="!(loc.TauriCodepage)"/>
+        <!-- OCPQ: Dual-purpose package (needs Windows Installer 5.0, hence InstallerVersion 500
+             instead of 450). Per-machine is the default, as before (so msiexec without arguments,
+             e.g., the updater of older versions, keeps updating per-machine installs in place);
+             MSIINSTALLPERUSER=1 switches to a per-user install without a UAC prompt.
+             InstallScope="perMachine" is removed, but deliberately not replaced with "perUser":
+             that marks the package as never needing elevation, so Windows would not show the UAC
+             prompt for per-machine installs either. -->
+        <Property Id="ALLUSERS" Value="2" Secure="yes" />
+        <Property Id="MSIINSTALLPERUSER" Secure="yes" />
+
+        <!-- https://docs.microsoft.com/en-us/windows/win32/msi/reinstallmode -->
+        <!-- reinstall all files; rewrite all registry entries; reinstall all shortcuts -->
+        <Property Id="REINSTALLMODE" Value="amus" />
+
+        <!-- Auto launch app after installation, useful for passive mode which usually used in updates -->
+        <Property Id="AUTOLAUNCHAPP" Secure="yes" />
+        <!-- Property to forward cli args to the launched app to not lose those of the pre-update instance -->
+        <Property Id="LAUNCHAPPARGS" Secure="yes" />
+
+        {{#if allow_downgrades}}
+            <MajorUpgrade Schedule="afterInstallInitialize" AllowDowngrades="yes" />
+        {{else}}
+            <MajorUpgrade Schedule="afterInstallInitialize" DowngradeErrorMessage="!(loc.DowngradeErrorMessage)" AllowSameVersionUpgrades="yes" />
+        {{/if}}
+
+        <InstallExecuteSequence>
+            <RemoveShortcuts>Installed AND NOT UPGRADINGPRODUCTCODE</RemoveShortcuts>
+        </InstallExecuteSequence>
+
+        <Media Id="1" Cabinet="app.cab" EmbedCab="yes" />
+
+        {{#if banner_path}}
+        <WixVariable Id="WixUIBannerBmp" Value="{{banner_path}}" />
+        {{/if}}
+        {{#if dialog_image_path}}
+        <WixVariable Id="WixUIDialogBmp" Value="{{dialog_image_path}}" />
+        {{/if}}
+        {{#if license}}
+        <WixVariable Id="WixUILicenseRtf" Value="{{license}}" />
+        {{/if}}
+
+        <Icon Id="ProductIcon" SourceFile="{{icon_path}}"/>
+        <Property Id="ARPPRODUCTICON" Value="ProductIcon" />
+        <Property Id="ARPNOREPAIR" Value="yes" Secure="yes" />      <!-- Remove repair -->
+        <SetProperty Id="ARPNOMODIFY" Value="1" After="InstallValidate" Sequence="execute"/>
+
+        {{#if homepage}}
+        <Property Id="ARPURLINFOABOUT" Value="{{homepage}}"/>
+        <Property Id="ARPHELPLINK" Value="{{homepage}}"/>
+        <Property Id="ARPURLUPDATEINFO" Value="{{homepage}}"/>
+        {{/if}}
+
+        <!-- OCPQ: Removed the upstream search for the default value under this key, the folder of
+             an NSIS install: the NSIS uninstaller leaves it behind, which would make every later
+             install go into that folder. It is only used while NSIS is installed (OcpqNsisInstallDir). -->
+        <!-- NOTE: The order of RegistrySearch elements below matters. In WIX, when multiple
+             RegistrySearch elements are listed under a single Property, the LAST successful
+             match wins. -->
+        <!-- OCPQ: Secure, so the options dialog can change it for per-machine installs as well -->
+        <Property Id="INSTALLDIR" Secure="yes">
+          <!-- Search for "InstallDir" (this is how the msi installer stores the path) -->
+          <RegistrySearch Id="PrevInstallDirWithName" Root="HKCU" Key="Software\\{{manufacturer}}\\{{product_name}}" Name="InstallDir" Type="raw" />
+
+          <!-- OCPQ: Per-machine installs of this MSI store "InstallDir" under HKLM (see RegistryEntries) -->
+          <RegistrySearch Id="PrevInstallDirMachine" Root="HKLM" Key="Software\\{{manufacturer}}\\{{product_name}}" Name="InstallDir" Type="raw" />
+        </Property>
+
+        <!-- OCPQ: Updates keep the context of the existing install. Windows Installer fixes the
+             context when it starts (per-machine by default), and only upgrades installs of the same
+             context, so updates of per-user installs need MSIINSTALLPERUSER=1:
+               - without UI (msiexec /passive by the updater), the app passes it (see main.rs);
+               - in the full UI, OcpqStayPerUser sets it, before the context is fixed when the UI
+                 hands over to the execute sequence. AppSearch is moved before it.
+             Existing installs:
+               - this MSI, per-user: InstallDir and MsiDualPurpose under HKCU;
+               - this MSI, per-machine: InstallDir under HKLM;
+               - the old Tauri MSI (always per-machine): InstallDir under HKCU, without MsiDualPurpose;
+               - NSIS (per-user): its uninstall entry and folder (default value) under HKCU. -->
+        <Property Id="OCPQ_NSIS_INSTALLDIR">
+          <RegistrySearch Id="OcpqNsisInstallDir" Root="HKCU" Key="Software\\{{manufacturer}}\\{{product_name}}" Type="raw" />
+        </Property>
+        <Property Id="OCPQ_NSIS_UNINSTALL">
+          <RegistrySearch Id="OcpqNsisUninstall" Root="HKCU" Key="Software\Microsoft\Windows\CurrentVersion\Uninstall\\{{product_name}}" Name="UninstallString" Type="raw" />
+        </Property>
+        <Property Id="OCPQ_PREV_INSTALLDIR_USER">
+          <RegistrySearch Id="OcpqPrevInstallDirUser" Root="HKCU" Key="Software\\{{manufacturer}}\\{{product_name}}" Name="InstallDir" Type="raw" />
+        </Property>
+        <Property Id="OCPQ_PREV_DUAL_PURPOSE_USER">
+          <RegistrySearch Id="OcpqPrevDualPurposeUser" Root="HKCU" Key="Software\\{{manufacturer}}\\{{product_name}}" Name="MsiDualPurpose" Type="raw" />
+        </Property>
+        <!-- The desktop shortcut choice of a previous install of this MSI ("1"/"0", see RegistryEntries) -->
+        <Property Id="OCPQ_PREV_DESKTOP_SHORTCUT">
+          <RegistrySearch Id="OcpqPrevDesktopShortcutUser" Root="HKCU" Key="Software\\{{manufacturer}}\\{{product_name}}" Name="DesktopShortcut" Type="raw" />
+          <RegistrySearch Id="OcpqPrevDesktopShortcutMachine" Root="HKLM" Key="Software\\{{manufacturer}}\\{{product_name}}" Name="DesktopShortcut" Type="raw" />
+        </Property>
+        <Property Id="OCPQ_PREV_INSTALLDIR_MACHINE">
+          <RegistrySearch Id="OcpqPrevInstallDirMachine" Root="HKLM" Key="Software\\{{manufacturer}}\\{{product_name}}" Name="InstallDir" Type="raw" />
+        </Property>
+        <!-- Install into the folder of an installed NSIS version (replacing its OCPQ.exe) -->
+        <CustomAction Id="OcpqNsisInstallDir" Property="INSTALLDIR" Value="[OCPQ_NSIS_INSTALLDIR]" />
+        <!-- Per-user needs ALLUSERS=2 as well: when it starts, Windows Installer already resolves
+             the default (ALLUSERS=2 with an empty MSIINSTALLPERUSER) to ALLUSERS=1, and then
+             ignores MSIINSTALLPERUSER -->
+        <CustomAction Id="OcpqStayPerUser" Property="MSIINSTALLPERUSER" Value="1" />
+        <CustomAction Id="OcpqStayPerUserAllUsers" Property="ALLUSERS" Value="2" />
+        <!-- Desktop shortcut: keep the choice of a previous install of this MSI (in the full UI as the
+             checkbox default, without UI directly), and save the choice as "1"/"0" (OCPQ_EMPTY is
+             never set, so the value formats to "" and the property is deleted) -->
+        <CustomAction Id="OcpqKeepNoDesktopShortcut" Property="OCPQ_DESKTOP_SHORTCUT" Value="[OCPQ_EMPTY]" />
+        <CustomAction Id="OcpqSaveNoDesktopShortcut" Property="OCPQ_DESKTOP_SHORTCUT_SAVED" Value="0" />
+        <!-- For the NSIS cleanup: its Start menu shortcut is in the per-user Start menu, also when
+             this MSI installs per-machine -->
+        <CustomAction Id="OcpqUserProgramsFolder" Property="OCPQ_USER_PROGRAMS" Value="[AppDataFolder]Microsoft\Windows\Start Menu\Programs\" />
+        <!-- Existing installs keep their context, so the options dialog only offers the choice
+             for new installs -->
+        <CustomAction Id="OcpqLockScope" Property="OCPQ_SCOPE_LOCKED" Value="1" />
+        <CustomAction Id="OcpqShowPerUserScope" Property="OCPQ_SCOPE" Value="perUser" />
+        <InstallUISequence>
+            <AppSearch Sequence="20" />
+            <Custom Action="OcpqNsisInstallDir" Sequence="21">
+                <![CDATA[OCPQ_NSIS_UNINSTALL AND OCPQ_NSIS_INSTALLDIR AND NOT OCPQ_PREV_INSTALLDIR_USER AND NOT OCPQ_PREV_INSTALLDIR_MACHINE]]>
+            </Custom>
+            <Custom Action="OcpqStayPerUser" Sequence="22">
+                <![CDATA[NOT OCPQ_PREV_INSTALLDIR_MACHINE AND (OCPQ_PREV_DUAL_PURPOSE_USER OR (OCPQ_NSIS_UNINSTALL AND NOT OCPQ_PREV_INSTALLDIR_USER))]]>
+            </Custom>
+            <Custom Action="OcpqStayPerUserAllUsers" Sequence="23">MSIINSTALLPERUSER = 1</Custom>
+            <Custom Action="OcpqKeepNoDesktopShortcut" Sequence="24">OCPQ_PREV_DESKTOP_SHORTCUT = "0"</Custom>
+            <Custom Action="OcpqLockScope" Sequence="28">
+                <![CDATA[OCPQ_NSIS_UNINSTALL OR OCPQ_PREV_INSTALLDIR_USER OR OCPQ_PREV_INSTALLDIR_MACHINE OR WIX_UPGRADE_DETECTED]]>
+            </Custom>
+            <Custom Action="OcpqShowPerUserScope" Sequence="29">MSIINSTALLPERUSER = 1</Custom>
+        </InstallUISequence>
+        <InstallExecuteSequence>
+            <AppSearch Sequence="20" />
+            <Custom Action="OcpqNsisInstallDir" Sequence="21">
+                <![CDATA[OCPQ_NSIS_UNINSTALL AND OCPQ_NSIS_INSTALLDIR AND NOT OCPQ_PREV_INSTALLDIR_USER AND NOT OCPQ_PREV_INSTALLDIR_MACHINE]]>
+            </Custom>
+            <!-- Not when the options dialog was shown: the checkbox there wins -->
+            <Custom Action="OcpqKeepNoDesktopShortcut" Sequence="24">OCPQ_PREV_DESKTOP_SHORTCUT = "0" AND NOT OCPQ_OPTIONS_SHOWN</Custom>
+            <Custom Action="OcpqUserProgramsFolder" Sequence="26" />
+            <Custom Action="OcpqSaveNoDesktopShortcut" Sequence="27">NOT OCPQ_DESKTOP_SHORTCUT</Custom>
+        </InstallExecuteSequence>
+
+        <!-- OCPQ: Options for the options dialog below -->
+        <Property Id="OCPQ_SCOPE" Value="perMachine" />
+        <Property Id="OCPQ_DESKTOP_SHORTCUT" Value="1" Secure="yes" />
+        <Property Id="OCPQ_DESKTOP_SHORTCUT_SAVED" Value="1" />
+        <Property Id="OCPQ_OPTIONS_SHOWN" Secure="yes" />
+
+        <!-- launch app checkbox -->
+        <Property Id="WIXUI_EXITDIALOGOPTIONALCHECKBOXTEXT" Value="!(loc.LaunchApp)" />
+        <Property Id="WIXUI_EXITDIALOGOPTIONALCHECKBOX" Value="1"/>
+        <CustomAction Id="LaunchApplication" Impersonate="yes" FileKey="Path" ExeCommand="[LAUNCHAPPARGS]" Return="asyncNoWait" />
+
+        <UI>
+            <!-- launch app checkbox -->
+            <Publish Dialog="ExitDialog" Control="Finish" Event="DoAction" Value="LaunchApplication">WIXUI_EXITDIALOGOPTIONALCHECKBOX = 1 and NOT Installed</Publish>
+
+            <Property Id="WIXUI_INSTALLDIR" Value="INSTALLDIR" />
+
+            <!-- OCPQ: Options dialog between the welcome (or license) and the folder dialog. It
+                 replaces the upstream "Skip license dialog" Publish elements. -->
+            {{#if license}}
+            <Publish Dialog="LicenseAgreementDlg" Control="Next" Event="NewDialog" Value="OcpqOptionsDlg" Order="3">LicenseAccepted = "1"</Publish>
+            {{else}}
+            <Publish Dialog="WelcomeDlg" Control="Next" Event="NewDialog" Value="OcpqOptionsDlg" Order="3">1</Publish>
+            {{/if}}
+            <Publish Dialog="InstallDirDlg" Control="Back" Event="NewDialog" Value="OcpqOptionsDlg" Order="3">1</Publish>
+
+            <!-- OCPQ: VerifyReadyDlg shows the UAC shield on its Install button whenever ALLUSERS is
+                 set, which it always is for this dual-purpose package (2 for per-user). For per-user
+                 installs, clear it while that dialog is shown and restore it before leaving the
+                 dialog (Order 0 runs before the dialog's own events), so the install itself still
+                 runs with ALLUSERS=2 and MSIINSTALLPERUSER=1, i.e., per-user without a UAC prompt. -->
+            <Publish Dialog="InstallDirDlg" Control="Next" Property="ALLUSERS" Value="{}" Order="1">MSIINSTALLPERUSER = 1</Publish>
+            <Publish Dialog="VerifyReadyDlg" Control="InstallNoShield" Property="ALLUSERS" Value="2" Order="0">MSIINSTALLPERUSER = 1</Publish>
+            <Publish Dialog="VerifyReadyDlg" Control="Back" Property="ALLUSERS" Value="2" Order="0">MSIINSTALLPERUSER = 1</Publish>
+
+            <Dialog Id="OcpqOptionsDlg" Width="370" Height="270" Title="!(loc.InstallDirDlg_Title)">
+                <Control Id="BannerBitmap" Type="Bitmap" X="0" Y="0" Width="370" Height="44" TabSkip="no" Text="!(loc.InstallDirDlgBannerBitmap)" />
+                <Control Id="BannerLine" Type="Line" X="0" Y="44" Width="370" Height="0" />
+                <Control Id="Title" Type="Text" X="15" Y="6" Width="290" Height="15" Transparent="yes" NoPrefix="yes" Text="{\WixUI_Font_Title}Installation Options" />
+                <Control Id="Description" Type="Text" X="25" Y="23" Width="280" Height="15" Transparent="yes" NoPrefix="yes" Text="Choose who can use {{product_name}} and whether to create a desktop shortcut." />
+
+                <Control Id="ScopeLabel" Type="Text" X="20" Y="60" Width="330" Height="12" NoPrefix="yes" Text="Install {{product_name}} for:" />
+                <Control Id="Scope" Type="RadioButtonGroup" X="30" Y="76" Width="320" Height="40" Property="OCPQ_SCOPE">
+                    <RadioButtonGroup Property="OCPQ_SCOPE">
+                        <RadioButton Value="perMachine" X="0" Y="0" Width="320" Height="16" Text="All users of this computer (requires administrator rights)" />
+                        <RadioButton Value="perUser" X="0" Y="20" Width="320" Height="16" Text="Only me (no administrator rights needed)" />
+                    </RadioButtonGroup>
+                    <Condition Action="disable">OCPQ_SCOPE_LOCKED</Condition>
+                    <Condition Action="enable">NOT OCPQ_SCOPE_LOCKED</Condition>
+                </Control>
+                <Control Id="ScopeLockedText" Type="Text" X="30" Y="120" Width="320" Height="24" NoPrefix="yes" Hidden="yes" Text="{{product_name}} is already installed, so the update keeps its installation type. To change it, uninstall {{product_name}} first." >
+                    <Condition Action="show">OCPQ_SCOPE_LOCKED</Condition>
+                </Control>
+
+                <Control Id="DesktopShortcut" Type="CheckBox" X="20" Y="160" Width="330" Height="17" Property="OCPQ_DESKTOP_SHORTCUT" CheckBoxValue="1" Text="Create a desktop shortcut" />
+
+                <Control Id="BottomLine" Type="Line" X="0" Y="234" Width="370" Height="0" />
+                <Control Id="Back" Type="PushButton" X="180" Y="243" Width="56" Height="17" Text="!(loc.WixUIBack)">
+                    {{#if license}}
+                    <Publish Event="NewDialog" Value="LicenseAgreementDlg">1</Publish>
+                    {{else}}
+                    <Publish Event="NewDialog" Value="WelcomeDlg">1</Publish>
+                    {{/if}}
+                </Control>
+                <Control Id="Next" Type="PushButton" X="236" Y="243" Width="56" Height="17" Default="yes" Text="!(loc.WixUINext)">
+                    <Publish Property="OCPQ_OPTIONS_SHOWN" Value="1">1</Publish>
+                    <!-- Per-machine: ALLUSERS=1; per-user: ALLUSERS=2 with MSIINSTALLPERUSER=1 (see OcpqStayPerUser) -->
+                    <Publish Property="ALLUSERS" Value="1">OCPQ_SCOPE = "perMachine" AND NOT OCPQ_SCOPE_LOCKED</Publish>
+                    <Publish Property="MSIINSTALLPERUSER" Value="{}">OCPQ_SCOPE = "perMachine" AND NOT OCPQ_SCOPE_LOCKED</Publish>
+                    <Publish Property="INSTALLDIR" Value="[%ProgramW6432]\\{{product_name}}\">OCPQ_SCOPE = "perMachine" AND NOT OCPQ_SCOPE_LOCKED</Publish>
+                    <Publish Property="ALLUSERS" Value="2">OCPQ_SCOPE = "perUser" AND NOT OCPQ_SCOPE_LOCKED</Publish>
+                    <Publish Property="MSIINSTALLPERUSER" Value="1">OCPQ_SCOPE = "perUser" AND NOT OCPQ_SCOPE_LOCKED</Publish>
+                    <Publish Property="INSTALLDIR" Value="[LocalAppDataFolder]Programs\\{{product_name}}\">OCPQ_SCOPE = "perUser" AND NOT OCPQ_SCOPE_LOCKED</Publish>
+                    <Publish Event="NewDialog" Value="InstallDirDlg">1</Publish>
+                </Control>
+                <Control Id="Cancel" Type="PushButton" X="304" Y="243" Width="56" Height="17" Cancel="yes" Text="!(loc.WixUICancel)">
+                    <Publish Event="SpawnDialog" Value="CancelDlg">1</Publish>
+                </Control>
+            </Dialog>
+        </UI>
+
+        <UIRef Id="WixUI_InstallDir" />
+
+        <Directory Id="TARGETDIR" Name="SourceDir">
+            <Directory Id="DesktopFolder" Name="Desktop">
+                <!-- OCPQ: Optional (options dialog, default yes). Fixed GUID instead of "*": generated
+                     GUIDs are derived from the key path, so it would be the same as in the old
+                     per-machine MSI. The key path stays under HKCU (as upstream), as ICE57 rejects
+                     HKMU key paths for shortcuts in per-user folders. The choice is saved separately
+                     (DesktopShortcut, see RegistryEntries): this key path is removed together with
+                     the previous version on updates, so it does not tell whether one existed. -->
+                <Component Id="ApplicationShortcutDesktop" Guid="2EB448A6-5EBB-49E6-8949-8C15D14A4827">
+                    <Condition>OCPQ_DESKTOP_SHORTCUT</Condition>
+                    <Shortcut Id="ApplicationDesktopShortcut" Name="{{product_name}}" Description="Runs {{product_name}}" Target="[!Path]" WorkingDirectory="INSTALLDIR" />
+                    <RemoveFolder Id="DesktopFolder" On="uninstall" />
+                    <RegistryValue Root="HKCU" Key="Software\\{{manufacturer}}\\{{product_name}}" Name="Desktop Shortcut" Type="integer" Value="1" KeyPath="yes" />
+                </Component>
+                <!-- OCPQ: Without a desktop shortcut, remove the one of a previous version (previous
+                     versions keep their shortcuts when they are removed by an update) -->
+                <Component Id="OcpqRemoveDesktopShortcut" Guid="77D4723D-5B0D-4EF8-B7D2-12C52F1B958F">
+                    <Condition>NOT OCPQ_DESKTOP_SHORTCUT</Condition>
+                    <RemoveFile Id="OcpqRemoveDesktopShortcutFile" Name="{{product_name}}.lnk" On="install" />
+                    <RegistryValue Root="HKCU" Key="Software\\{{manufacturer}}\\{{product_name}}" Name="Desktop Shortcut Removed" Type="integer" Value="1" KeyPath="yes" />
+                </Component>
+            </Directory>
+            <!-- OCPQ: For per-user installs, Windows Installer redirects this folder to
+                 %LOCALAPPDATA%\Programs. Per-machine installs use Program Files as before. -->
+            <Directory Id="$(var.PlatformProgramFilesFolder)" Name="PFiles">
+                <Directory Id="INSTALLDIR" Name="{{product_name}}"/>
+            </Directory>
+            <Directory Id="ProgramMenuFolder">
+                <Directory Id="ApplicationProgramsFolder" Name="{{product_name}}"/>
+            </Directory>
+        </Directory>
+
+        <DirectoryRef Id="INSTALLDIR">
+            <!-- OCPQ: HKMU instead of HKCU, so per-machine installs are recognizable for all users -->
+            <Component Id="RegistryEntries" Guid="*">
+                <RegistryKey Root="HKMU" Key="Software\\{{manufacturer}}\\{{product_name}}">
+                    <RegistryValue Name="InstallDir" Type="string" Value="[INSTALLDIR]" KeyPath="yes" />
+                    <!-- OCPQ: Distinguishes installs of this MSI from the old per-machine MSI, which
+                         also wrote InstallDir under HKCU (see OcpqStayPerUser) -->
+                    <RegistryValue Name="MsiDualPurpose" Type="integer" Value="1" />
+                    <!-- OCPQ: The desktop shortcut choice, read on updates (OCPQ_PREV_DESKTOP_SHORTCUT) -->
+                    <RegistryValue Name="DesktopShortcut" Type="string" Value="[OCPQ_DESKTOP_SHORTCUT_SAVED]" />
+                </RegistryKey>
+                <!-- OCPQ: HKMU instead of HKLM, i.e., HKCU for per-user and HKLM for per-machine installs -->
+                {{#each deep_link_protocols as |protocol| ~}}
+                <RegistryKey Root="HKMU" Key="Software\Classes\\{{protocol}}">
+                    <RegistryValue Type="string" Name="URL Protocol" Value=""/>
+                    <RegistryValue Type="string" Value="URL:{{bundle_id}} protocol"/>
+                    <RegistryKey Key="DefaultIcon">
+                        <RegistryValue Type="string" Value="&quot;[!Path]&quot;,0" />
+                    </RegistryKey>
+                    <RegistryKey Key="shell\open\command">
+                        <RegistryValue Type="string" Value="&quot;[!Path]&quot; &quot;%1&quot;" />
+                    </RegistryKey>
+                </RegistryKey>
+                {{/each~}}
+            </Component>
+            <Component Id="Path" Guid="{{path_component_guid}}" Win64="$(var.Win64)">
+                <File Id="Path" Source="{{main_binary_path}}" KeyPath="yes" Checksum="yes"/>
+                {{#each file_associations as |association| ~}}
+                {{#each association.ext as |ext| ~}}
+                <ProgId Id="{{../../product_name}}.{{ext}}" Advertise="yes" Description="{{association.description}}">
+                    <Extension Id="{{ext}}" Advertise="yes">
+                        <Verb Id="open" Command="Open with {{../../product_name}}" Argument="&quot;%1&quot;" />
+                    </Extension>
+                </ProgId>
+                {{/each~}}
+                {{/each~}}
+            </Component>
+            {{#each binaries as |bin| ~}}
+            <Component Id="{{ bin.id }}" Guid="{{bin.guid}}" Win64="$(var.Win64)">
+                <File Id="Bin_{{ bin.id }}" Source="{{bin.path}}" KeyPath="yes"/>
+            </Component>
+            {{/each~}}
+            {{#if enable_elevated_update_task}}
+            <Component Id="UpdateTask" Guid="C492327D-9720-4CD5-8DB8-F09082AF44BE" Win64="$(var.Win64)">
+                <File Id="UpdateTask" Source="update.xml" KeyPath="yes" Checksum="yes"/>
+            </Component>
+            <Component Id="UpdateTaskInstaller" Guid="011F25ED-9BE3-50A7-9E9B-3519ED2B9932" Win64="$(var.Win64)">
+                <File Id="UpdateTaskInstaller" Source="install-task.ps1" KeyPath="yes" Checksum="yes"/>
+            </Component>
+            <Component Id="UpdateTaskUninstaller" Guid="D4F6CC3F-32DC-5FD0-95E8-782FFD7BBCE1" Win64="$(var.Win64)">
+                <File Id="UpdateTaskUninstaller" Source="uninstall-task.ps1" KeyPath="yes" Checksum="yes"/>
+            </Component>
+            {{/if}}
+            {{resources}}
+            <!-- OCPQ: Clean up after a previous per-user NSIS install. The MSI usually installs into
+                 the same folder (see OcpqNsisInstallDir) and replaces OCPQ.exe; this removes the
+                 NSIS entry in "Installed apps", its uninstaller, its Start menu shortcut, and the
+                 registry value with its folder (otherwise later fresh installs would still go
+                 there). If the folder differs (e.g., an update of the old MSI that was installed on
+                 top of NSIS), it is also removed once empty. The NSIS uninstaller is deliberately not run, as it would
+                 delete the files installed here. -->
+            <Component Id="OcpqRemoveNsisLeftovers" Guid="*">
+                <RegistryValue Root="HKCU" Key="Software\\{{manufacturer}}\\{{product_name}}" Name="NsisLeftoversRemoved" Type="integer" Value="1" KeyPath="yes" />
+                <RemoveRegistryKey Root="HKCU" Key="Software\Microsoft\Windows\CurrentVersion\Uninstall\\{{product_name}}" Action="removeOnInstall" />
+                <RemoveRegistryValue Root="HKCU" Key="Software\\{{manufacturer}}\\{{product_name}}" />
+                <RemoveFile Id="OcpqRemoveNsisUninstaller" Name="uninstall.exe" On="install" />
+                <RemoveFile Id="OcpqRemoveNsisUninstallerOldDir" Property="OCPQ_NSIS_INSTALLDIR" Name="uninstall.exe" On="install" />
+                <RemoveFolder Id="OcpqRemoveNsisOldDir" Property="OCPQ_NSIS_INSTALLDIR" On="install" />
+                <RemoveFile Id="OcpqRemoveNsisStartMenuShortcut" Property="OCPQ_USER_PROGRAMS" Name="{{product_name}}.lnk" On="install" />
+            </Component>
+            <Component Id="CMP_UninstallShortcut" Guid="*">
+
+                <Shortcut Id="UninstallShortcut"
+						  Name="Uninstall {{product_name}}"
+						  Description="Uninstalls {{product_name}}"
+						  Target="[System64Folder]msiexec.exe"
+						  Arguments="/x [ProductCode]" />
+
+				<RemoveFolder Id="INSTALLDIR"
+							  On="uninstall" />
+
+				<RegistryValue Root="HKMU"
+							   Key="Software\\{{manufacturer}}\\{{product_name}}"
+							   Name="Uninstaller Shortcut"
+							   Type="integer"
+							   Value="1"
+							   KeyPath="yes" />
+            </Component>
+        </DirectoryRef>
+
+        <DirectoryRef Id="ApplicationProgramsFolder">
+            <!-- OCPQ: Fixed GUID instead of "*": generated GUIDs are derived from the key path, so it
+                 would be the same as in the old per-machine MSI. The key path stays under HKCU (as
+                 upstream), as ICE57 rejects HKMU key paths for shortcuts in per-user folders. -->
+            <Component Id="ApplicationShortcut" Guid="7ABBA8A7-AC55-4132-9A9B-B12E202BA18B">
+                <Shortcut Id="ApplicationStartMenuShortcut"
+                    Name="{{product_name}}"
+                    Description="Runs {{product_name}}"
+                    Target="[!Path]"
+                    Icon="ProductIcon"
+                    WorkingDirectory="INSTALLDIR">
+                    <ShortcutProperty Key="System.AppUserModel.ID" Value="{{bundle_id}}"/>
+                </Shortcut>
+                <RemoveFolder Id="ApplicationProgramsFolder" On="uninstall"/>
+                <RegistryValue Root="HKCU" Key="Software\\{{manufacturer}}\\{{product_name}}" Name="Start Menu Shortcut" Type="integer" Value="1" KeyPath="yes"/>
+           </Component>
+        </DirectoryRef>
+
+        {{#each merge_modules as |msm| ~}}
+        <DirectoryRef Id="TARGETDIR">
+            <Merge Id="{{ msm.name }}" SourceFile="{{ msm.path }}" DiskId="1" Language="!(loc.TauriLanguage)" />
+        </DirectoryRef>
+
+        <Feature Id="{{ msm.name }}" Title="{{ msm.name }}" AllowAdvertise="no" Display="hidden" Level="1">
+            <MergeRef Id="{{ msm.name }}"/>
+        </Feature>
+        {{/each~}}
+
+        <Feature
+                Id="MainProgram"
+                Title="Application"
+                Description="!(loc.InstallAppFeature)"
+                Level="1"
+                ConfigurableDirectory="INSTALLDIR"
+                AllowAdvertise="no"
+                Display="expand"
+                Absent="disallow">
+
+            <ComponentRef Id="RegistryEntries"/>
+            <!-- OCPQ -->
+            <ComponentRef Id="OcpqRemoveNsisLeftovers"/>
+
+            {{#each resource_file_ids as |resource_file_id| ~}}
+                <ComponentRef Id="{{ resource_file_id }}"/>
+            {{/each~}}
+
+            {{#if enable_elevated_update_task}}
+                <ComponentRef Id="UpdateTask" />
+                <ComponentRef Id="UpdateTaskInstaller" />
+                <ComponentRef Id="UpdateTaskUninstaller" />
+            {{/if}}
+
+            <Feature Id="ShortcutsFeature"
+                Title="Shortcuts"
+                Level="1">
+                <ComponentRef Id="Path"/>
+                <ComponentRef Id="CMP_UninstallShortcut" />
+                <ComponentRef Id="ApplicationShortcut" />
+                <ComponentRef Id="ApplicationShortcutDesktop" />
+                <ComponentRef Id="OcpqRemoveDesktopShortcut" />
+            </Feature>
+
+            <Feature
+                Id="Environment"
+                Title="PATH Environment Variable"
+                Description="!(loc.PathEnvVarFeature)"
+                Level="1"
+                Absent="allow">
+            <ComponentRef Id="Path"/>
+            {{#each binaries as |bin| ~}}
+            <ComponentRef Id="{{ bin.id }}"/>
+            {{/each~}}
+            </Feature>
+        </Feature>
+
+        <Feature Id="External" AllowAdvertise="no" Absent="disallow">
+            {{#each component_group_refs as |id| ~}}
+            <ComponentGroupRef Id="{{ id }}"/>
+            {{/each~}}
+            {{#each component_refs as |id| ~}}
+            <ComponentRef Id="{{ id }}"/>
+            {{/each~}}
+            {{#each feature_group_refs as |id| ~}}
+            <FeatureGroupRef Id="{{ id }}"/>
+            {{/each~}}
+            {{#each feature_refs as |id| ~}}
+            <FeatureRef Id="{{ id }}"/>
+            {{/each~}}
+            {{#each merge_refs as |id| ~}}
+            <MergeRef Id="{{ id }}"/>
+            {{/each~}}
+        </Feature>
+
+        {{#if install_webview}}
+        <!-- WebView2 -->
+        <Property Id="INSTALLED_WEBVIEW2_VERSION">
+            <RegistrySearch Id="Webview2VersionSystemx64" Root="HKLM" Key="SOFTWARE\WOW6432Node\Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}" Name="pv" Type="raw" />
+            <RegistrySearch Id="Webview2VersionSystemx86" Root="HKLM" Key="SOFTWARE\Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}" Name="pv" Type="raw" />
+            <RegistrySearch Id="Webview2VersionUser" Root="HKCU" Key="SOFTWARE\Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}" Name="pv" Type="raw"/>
+        </Property>
+
+        {{#if download_bootstrapper}}
+        <!-- Download webview bootstrapper mode -->
+        <CustomAction Id='DownloadAndInvokeBootstrapper' Directory="INSTALLDIR" Execute="deferred" ExeCommand='powershell.exe -NoProfile -windowstyle hidden try [\{] [\[]Net.ServicePointManager[\]]::SecurityProtocol = [\[]Net.SecurityProtocolType[\]]::Tls12 [\}] catch [\{][\}]; Invoke-WebRequest -Uri "https://go.microsoft.com/fwlink/p/?LinkId=2124703" -OutFile "$env:TEMP\MicrosoftEdgeWebview2Setup.exe" ; Start-Process -FilePath "$env:TEMP\MicrosoftEdgeWebview2Setup.exe" -ArgumentList ({{webview_installer_args}} &apos;/install&apos;) -Wait' Return='check'/>
+        <InstallExecuteSequence>
+            <Custom Action='DownloadAndInvokeBootstrapper' Before='InstallFinalize'>
+                <![CDATA[NOT(REMOVE OR INSTALLED_WEBVIEW2_VERSION)]]>
+            </Custom>
+        </InstallExecuteSequence>
+        {{/if}}
+
+        {{#if webview2_bootstrapper_path}}
+        <!-- Embedded webview bootstrapper mode -->
+        <Binary Id="MicrosoftEdgeWebview2Setup.exe" SourceFile="{{webview2_bootstrapper_path}}"/>
+        <CustomAction Id='InvokeBootstrapper' BinaryKey='MicrosoftEdgeWebview2Setup.exe' Execute="deferred" ExeCommand='{{webview_installer_args}} /install' Return='check' />
+        <InstallExecuteSequence>
+            <Custom Action='InvokeBootstrapper' Before='InstallFinalize'>
+                <![CDATA[NOT(REMOVE OR INSTALLED_WEBVIEW2_VERSION)]]>
+            </Custom>
+        </InstallExecuteSequence>
+        {{/if}}
+
+        {{#if webview2_installer_path}}
+        <!-- Embedded offline installer -->
+        <Binary Id="MicrosoftEdgeWebView2RuntimeInstaller.exe" SourceFile="{{webview2_installer_path}}"/>
+        <CustomAction Id='InvokeStandalone' BinaryKey='MicrosoftEdgeWebView2RuntimeInstaller.exe' Execute="deferred" ExeCommand='{{webview_installer_args}} /install' Return='check' />
+        <InstallExecuteSequence>
+            <Custom Action='InvokeStandalone' Before='InstallFinalize'>
+                <![CDATA[NOT(REMOVE OR INSTALLED_WEBVIEW2_VERSION)]]>
+            </Custom>
+        </InstallExecuteSequence>
+        {{/if}}
+
+        {{#if minimum_webview2_version}}
+        <!-- Update WebView2 if minimum version requirement not met -->
+        <Property Id="MINIMUM_WEBVIEW2_VERSION" Value="{{minimum_webview2_version}}" />
+        <Property Id="EDGEUPDATE_PATH">
+            <RegistrySearch Id="EdgeUpdateLocalMachine64" Root="HKLM" Key="SOFTWARE\WOW6432Node\Microsoft\EdgeUpdate" Name="path" Type="raw" />
+            <RegistrySearch Id="EdgeUpdateLocalMachine32" Root="HKLM" Key="SOFTWARE\Microsoft\EdgeUpdate" Name="path" Type="raw"/>
+            <RegistrySearch Id="EdgeUpdateCurrentUser" Root="HKCU" Key="SOFTWARE\Microsoft\EdgeUpdate" Name="path" Type="raw"/>
+        </Property>
+        <!-- Chromium updater docs: https://source.chromium.org/chromium/chromium/src/+/main:docs/updater/user_manual.md -->
+        <!-- Modified from "HKEY_LOCAL_MACHINE\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall\Microsoft EdgeWebView\ModifyPath" -->
+        <CustomAction Id="UpdateWebView2ViaEdgeUpdate" Execute="deferred" Property="EDGEUPDATE_PATH" Return="check" Impersonate="no" ExeCommand="/install appguid={F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}&amp;needsadmin=true" />
+        <InstallExecuteSequence>
+            <Custom Action='UpdateWebView2ViaEdgeUpdate' Before='InstallFinalize'>
+                <![CDATA[
+                  NOT REMOVE
+                  AND INSTALLED_WEBVIEW2_VERSION
+                  AND (INSTALLED_WEBVIEW2_VERSION < MINIMUM_WEBVIEW2_VERSION)
+                ]]>
+            </Custom>
+        </InstallExecuteSequence>
+        {{/if}}
+
+        {{/if}}
+
+        {{#if enable_elevated_update_task}}
+        <!-- Install an elevated update task within Windows Task Scheduler -->
+        <CustomAction
+            Id="CreateUpdateTask"
+            Return="check"
+            Directory="INSTALLDIR"
+            Execute="commit"
+            Impersonate="yes"
+            ExeCommand="powershell.exe -WindowStyle hidden .\install-task.ps1" />
+        <InstallExecuteSequence>
+            <Custom Action='CreateUpdateTask' Before='InstallFinalize'>
+                NOT(REMOVE)
+            </Custom>
+        </InstallExecuteSequence>
+        <!-- Remove elevated update task during uninstall -->
+        <CustomAction
+            Id="DeleteUpdateTask"
+            Return="check"
+            Directory="INSTALLDIR"
+            ExeCommand="powershell.exe -WindowStyle hidden .\uninstall-task.ps1" />
+        <InstallExecuteSequence>
+            <Custom Action="DeleteUpdateTask" Before='InstallFinalize'>
+                (REMOVE = "ALL") AND NOT UPGRADINGPRODUCTCODE
+            </Custom>
+        </InstallExecuteSequence>
+        {{/if}}
+
+        <InstallExecuteSequence>
+          <Custom Action="LaunchApplication" After="InstallFinalize">AUTOLAUNCHAPP AND NOT Installed</Custom>
+        </InstallExecuteSequence>
+
+        <SetProperty Id="ARPINSTALLLOCATION" Value="[INSTALLDIR]" After="CostFinalize"/>
+    </Product>
+</Wix>

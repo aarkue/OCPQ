@@ -362,14 +362,44 @@ fn forward_touchpad_pinch(window: tauri::WebviewWindow) {
     });
 }
 
+/// Whether this app was installed per-machine (for all users) by the MSI.
+///
+/// The MSI installs per-machine by default and cannot switch to per-user by itself when the
+/// updater starts it without UI, so updates of other installs pass `MSIINSTALLPERUSER=1`
+/// (see `windows/main.wxs`). Per-machine installs record their folder under HKLM.
+#[cfg(windows)]
+fn installed_for_all_users() -> bool {
+    use winreg::{enums::HKEY_LOCAL_MACHINE, RegKey};
+    let Some(exe_dir) = std::env::current_exe()
+        .ok()
+        .and_then(|exe| exe.parent().map(|dir| dir.to_owned()))
+    else {
+        return false;
+    };
+    let Ok(install_dir) = RegKey::predef(HKEY_LOCAL_MACHINE)
+        .open_subkey("Software\\aarkue\\OCPQ")
+        .and_then(|key| key.get_value::<String, _>("InstallDir"))
+    else {
+        return false;
+    };
+    let normalize = |dir: &str| dir.trim_end_matches('\\').to_lowercase();
+    normalize(&exe_dir.to_string_lossy()) == normalize(&install_dir)
+}
+
 fn main() {
+    #[allow(unused_mut)]
+    let mut updater = tauri_plugin_updater::Builder::new();
+    #[cfg(windows)]
+    if !installed_for_all_users() {
+        updater = updater.installer_arg("MSIINSTALLPERUSER=1");
+    }
     // The wdio plugins install a `log` logger of their own, so they have to come after
     // `tauri_plugin_log`, which panics if anything claimed the global logger first.
     #[allow(unused_mut)]
     let mut builder = tauri::Builder::default()
         .plugin(tauri_plugin_log::Builder::new().build())
         .plugin(tauri_plugin_process::init())
-        .plugin(tauri_plugin_updater::Builder::new().build())
+        .plugin(updater.build())
         .plugin(tauri_plugin_fs::init())
         .plugin(tauri_plugin_dialog::init());
     #[cfg(feature = "wdio")]

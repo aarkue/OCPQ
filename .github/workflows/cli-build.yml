@@ -41,6 +41,8 @@ jobs:
     runs-on: ${{ matrix.os }}
     permissions:
       contents: write
+      # SignPath downloads the unsigned workflow artifact through the GitHub API.
+      actions: read
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -63,6 +65,33 @@ jobs:
         run: |
           mkdir -p dist
           cp "target/${{ matrix.target }}/release/${{ matrix.binary_name }}" "dist/${{ matrix.asset_name }}"
+
+      - name: Upload unsigned binary for signing (Windows)
+        if: runner.os == 'Windows'
+        id: upload-unsigned
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.asset_name }}-unsigned
+          path: dist/${{ matrix.asset_name }}
+          if-no-files-found: error
+
+      - name: Sign binary with SignPath (Windows)
+        if: runner.os == 'Windows'
+        uses: signpath/github-action-submit-signing-request@v3
+        with:
+          api-token: ${{ secrets.SIGNPATH_API_TOKEN }}
+          organization-id: ${{ vars.SIGNPATH_ORGANIZATION_ID }}
+          project-slug: ${{ vars.SIGNPATH_PROJECT_SLUG }}
+          signing-policy-slug: ${{ vars.SIGNPATH_SIGNING_POLICY_SLUG }}
+          github-artifact-id: ${{ steps.upload-unsigned.outputs.artifact-id }}
+          wait-for-completion: true
+          wait-for-completion-timeout-in-seconds: 600
+          output-artifact-directory: dist-signed
+
+      - name: Replace unsigned binary with the signed one (Windows)
+        if: runner.os == 'Windows'
+        shell: bash
+        run: cp "dist-signed/${{ matrix.asset_name }}" "dist/${{ matrix.asset_name }}"
 
       - name: Upload as workflow artifact
         uses: actions/upload-artifact@v4

@@ -12,6 +12,8 @@ jobs:
         working-directory: ./tauri
     permissions:
       contents: write
+      # Read the  unsigned workflow artifacts for code signing
+      actions: read
     strategy:
       fail-fast: false
       matrix:
@@ -95,6 +97,57 @@ jobs:
           CERT_ID=$(echo "$CERT_INFO" | awk -F'"' '{print $2}')
           echo "CERT_ID=$CERT_ID" >> $GITHUB_ENV
           echo "Certificate imported."
+
+      # Windows: Build the .msi, then sign it with SignPath (including the OCPQ.exe nested inside).
+      # Note that the updater signature (.sig) also need to be updated.
+      - name: Build the app (Windows)
+        if: matrix.platform == 'windows-latest'
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        shell: pwsh
+        run: |
+          pnpm tauri build ${{ matrix.args }}
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          New-Item -ItemType Directory -Force "../signing/unsigned-msi" | Out-Null
+          Copy-Item "../target/release/bundle/msi/*.msi" "../signing/unsigned-msi/"
+
+      - name: Upload unsigned MSI (Windows)
+        if: matrix.platform == 'windows-latest'
+        id: upload-unsigned-msi
+        uses: actions/upload-artifact@v4
+        with:
+          name: windows-unsigned-msi
+          path: signing/unsigned-msi/
+          if-no-files-found: error
+
+      - name: Sign MSI with SignPath (Windows)
+        if: matrix.platform == 'windows-latest'
+        uses: signpath/github-action-submit-signing-request@v3
+        with:
+          api-token: ${{ secrets.SIGNPATH_API_TOKEN }}
+          organization-id: ${{ vars.SIGNPATH_ORGANIZATION_ID }}
+          project-slug: ${{ vars.SIGNPATH_PROJECT_SLUG }}
+          signing-policy-slug: ${{ vars.SIGNPATH_SIGNING_POLICY_SLUG }}
+          github-artifact-id: ${{ steps.upload-unsigned-msi.outputs.artifact-id }}
+          wait-for-completion: true
+          wait-for-completion-timeout-in-seconds: 600
+          output-artifact-directory: signing/signed-msi
+
+      - name: Replace MSI with the signed one and regenerate the .sig for the updater (Windows)
+        if: matrix.platform == 'windows-latest'
+        shell: pwsh
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        run: |
+          Copy-Item "../signing/signed-msi/*.msi" "../target/release/bundle/msi/" -Force
+          $msi = Get-ChildItem "../target/release/bundle/msi/*.msi" | Select-Object -First 1
+          $version = (Get-Content "src-tauri/tauri.conf.json" -Raw | ConvertFrom-Json).version
+          Remove-Item "$($msi.FullName).sig" -ErrorAction SilentlyContinue
+          pnpm tauri signer sign --app-version $version $msi.FullName
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
       - name: Build the app
         uses: tauri-apps/tauri-action@v0.5.22
 
@@ -115,6 +168,9 @@ jobs:
           releaseDraft: true
           prerelease: false
           projectPath: './tauri'
+          # On Windows the app was already built and signed above, so replace the build command
+          # with a no-op; the action then only uploads the files and updates latest.json.
+          tauriScript: ${{ matrix.platform == 'windows-latest' && 'node -e 0' || '' }}
           args: ${{ matrix.args }}
           includeUpdaterJson: true
           
