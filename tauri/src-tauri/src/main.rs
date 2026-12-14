@@ -366,24 +366,63 @@ fn forward_touchpad_pinch(window: tauri::WebviewWindow) {
 ///
 /// The MSI installs per-machine by default and cannot switch to per-user by itself when the
 /// updater starts it without UI, so updates of other installs pass `MSIINSTALLPERUSER=1`
-/// (see `windows/main.wxs`). Per-machine installs record their folder under HKLM.
+/// (see `windows/main.wxs`). Legacy per-machine releases stored their directory in HKCU, so both
+/// locations are checked before the updater chooses a context.
 #[cfg(windows)]
 fn installed_for_all_users() -> bool {
-    use winreg::{enums::HKEY_LOCAL_MACHINE, RegKey};
+    use winreg::{
+        enums::{HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE},
+        RegKey,
+    };
     let Some(exe_dir) = std::env::current_exe()
         .ok()
         .and_then(|exe| exe.parent().map(|dir| dir.to_owned()))
     else {
         return false;
     };
-    let Ok(install_dir) = RegKey::predef(HKEY_LOCAL_MACHINE)
+    let normalize = |dir: &str| dir.trim_end_matches(['\\', '/']).to_lowercase();
+    let is_this_install =
+        |install_dir: &str| normalize(&exe_dir.to_string_lossy()) == normalize(install_dir);
+
+    if RegKey::predef(HKEY_LOCAL_MACHINE)
         .open_subkey("Software\\aarkue\\OCPQ")
         .and_then(|key| key.get_value::<String, _>("InstallDir"))
-    else {
+        .is_ok_and(|install_dir| is_this_install(&install_dir))
+    {
+        return true;
+    }
+
+    // Legacy per-machine installs are discoverable through their machine-wide ARP entry.
+    if RegKey::predef(HKEY_LOCAL_MACHINE)
+        .open_subkey("Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall")
+        .ok()
+        .is_some_and(|uninstall| {
+            uninstall.enum_keys().flatten().any(|name| {
+                uninstall
+                    .open_subkey(name)
+                    .ok()
+                    .is_some_and(|key| {
+                        key.get_value::<String, _>("DisplayName")
+                            .is_ok_and(|name| name == "OCPQ")
+                            && key
+                                .get_value::<String, _>("InstallLocation")
+                                .is_ok_and(|install_dir| is_this_install(&install_dir))
+                    })
+            })
+        })
+    {
+        return true;
+    }
+
+    let Ok(key) = RegKey::predef(HKEY_CURRENT_USER).open_subkey("Software\\aarkue\\OCPQ") else {
         return false;
     };
-    let normalize = |dir: &str| dir.trim_end_matches('\\').to_lowercase();
-    normalize(&exe_dir.to_string_lossy()) == normalize(&install_dir)
+    let Ok(install_dir) = key.get_value::<String, _>("InstallDir") else {
+        return false;
+    };
+
+    // MsiDualPurpose distinguishes a current per-user install from the legacy MSI.
+    key.get_value::<u32, _>("MsiDualPurpose").is_err() && is_this_install(&install_dir)
 }
 
 fn main() {

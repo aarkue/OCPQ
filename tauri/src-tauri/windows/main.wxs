@@ -1,9 +1,9 @@
 <!--
   OCPQ: Copy of Tauri's WiX template (tauri-cli v2.12.1,
   crates/tauri-bundler/src/bundle/windows/msi/main.wxs), turned into a dual-purpose package:
-  it installs per-user without admin rights by default (into %LOCALAPPDATA%\Programs\OCPQ),
-  and per-machine (into Program Files) with `msiexec /i OCPQ.msi ALLUSERS=1` from an
-  elevated prompt. See https://learn.microsoft.com/en-us/windows/win32/msi/single-package-authoring
+  it can install per-user without admin rights or per-machine. Per-machine remains the initial
+  choice for compatibility with earlier releases. See
+  https://learn.microsoft.com/en-us/windows/win32/msi/single-package-authoring
   All changes against the upstream file are marked with "OCPQ:" comments.
 -->
 <?if $(sys.BUILDARCH)="x86"?>
@@ -89,22 +89,15 @@
         <!-- OCPQ: Removed the upstream search for the default value under this key, the folder of
              an NSIS install: the NSIS uninstaller leaves it behind, which would make every later
              install go into that folder. It is only used while NSIS is installed (OcpqNsisInstallDir). -->
-        <!-- NOTE: The order of RegistrySearch elements below matters. In WIX, when multiple
-             RegistrySearch elements are listed under a single Property, the LAST successful
-             match wins. -->
-        <!-- OCPQ: Secure, so the options dialog can change it for per-machine installs as well -->
-        <Property Id="INSTALLDIR" Secure="yes">
-          <!-- Search for "InstallDir" (this is how the msi installer stores the path) -->
-          <RegistrySearch Id="PrevInstallDirWithName" Root="HKCU" Key="Software\\{{manufacturer}}\\{{product_name}}" Name="InstallDir" Type="raw" />
-
-          <!-- OCPQ: Per-machine installs of this MSI store "InstallDir" under HKLM (see RegistryEntries) -->
-          <RegistrySearch Id="PrevInstallDirMachine" Root="HKLM" Key="Software\\{{manufacturer}}\\{{product_name}}" Name="InstallDir" Type="raw" />
-        </Property>
+        <!-- OCPQ: Select the old directory after the installation context is known. -->
+        <Property Id="INSTALLDIR" Secure="yes" />
 
         <!-- OCPQ: Updates keep the context of the existing install. Windows Installer fixes the
              context when it starts (per-machine by default), and only upgrades installs of the same
              context, so updates of per-user installs need MSIINSTALLPERUSER=1:
                - without UI (msiexec /passive by the updater), the app passes it (see main.rs);
+                 updaters of NSIS installs, which cannot, get a copy of this MSI with it as the
+                 default (make-per-user-msi.ps1);
                - in the full UI, OcpqStayPerUser sets it, before the context is fixed when the UI
                  hands over to the execute sequence. AppSearch is moved before it.
              Existing installs:
@@ -132,6 +125,14 @@
         <Property Id="OCPQ_PREV_INSTALLDIR_MACHINE">
           <RegistrySearch Id="OcpqPrevInstallDirMachine" Root="HKLM" Key="Software\\{{manufacturer}}\\{{product_name}}" Name="InstallDir" Type="raw" />
         </Property>
+        <!-- OCPQ: The values above can outlive the product (Windows Installer keeps a component's
+             registry values while another product still references the component), so they only
+             pick the context. An install counts as existing only if OCPQ.exe of any MSI build
+             (the Path GUID depends only on the bundle identifier) is installed for this user or
+             the machine, and after FindRelatedProducts (25) only if it found a product. -->
+        <Property Id="OCPQ_INSTALLED_EXE" Secure="yes">
+          <ComponentSearch Id="OcpqInstalledExe" Guid="{{path_component_guid}}" Type="file" />
+        </Property>
         <!-- Install into the folder of an installed NSIS version (replacing its OCPQ.exe) -->
         <CustomAction Id="OcpqNsisInstallDir" Property="INSTALLDIR" Value="[OCPQ_NSIS_INSTALLDIR]" />
         <!-- Per-user needs ALLUSERS=2 as well: when it starts, Windows Installer already resolves
@@ -139,6 +140,10 @@
              ignores MSIINSTALLPERUSER -->
         <CustomAction Id="OcpqStayPerUser" Property="MSIINSTALLPERUSER" Value="1" />
         <CustomAction Id="OcpqStayPerUserAllUsers" Property="ALLUSERS" Value="2" />
+        <!-- The legacy MSI was per-machine but stored InstallDir in HKCU. -->
+        <CustomAction Id="OcpqUseUserInstallDir" Property="INSTALLDIR" Value="[OCPQ_PREV_INSTALLDIR_USER]" />
+        <CustomAction Id="OcpqUseMachineInstallDir" Property="INSTALLDIR" Value="[OCPQ_PREV_INSTALLDIR_MACHINE]" />
+        <CustomAction Id="OcpqUseLegacyMachineInstallDir" Property="INSTALLDIR" Value="[OCPQ_PREV_INSTALLDIR_USER]" />
         <!-- Desktop shortcut: keep the choice of a previous install of this MSI (in the full UI as the
              checkbox default, without UI directly), and save the choice as "1"/"0" (OCPQ_EMPTY is
              never set, so the value formats to "" and the property is deleted) -->
@@ -154,28 +159,46 @@
         <InstallUISequence>
             <AppSearch Sequence="20" />
             <Custom Action="OcpqNsisInstallDir" Sequence="21">
-                <![CDATA[OCPQ_NSIS_UNINSTALL AND OCPQ_NSIS_INSTALLDIR AND NOT OCPQ_PREV_INSTALLDIR_USER AND NOT OCPQ_PREV_INSTALLDIR_MACHINE]]>
+                <![CDATA[NOT Installed AND OCPQ_NSIS_UNINSTALL AND OCPQ_NSIS_INSTALLDIR AND NOT OCPQ_PREV_INSTALLDIR_USER AND NOT OCPQ_PREV_INSTALLDIR_MACHINE]]>
             </Custom>
             <Custom Action="OcpqStayPerUser" Sequence="22">
-                <![CDATA[NOT OCPQ_PREV_INSTALLDIR_MACHINE AND (OCPQ_PREV_DUAL_PURPOSE_USER OR (OCPQ_NSIS_UNINSTALL AND NOT OCPQ_PREV_INSTALLDIR_USER))]]>
+                <![CDATA[NOT Installed AND NOT (OCPQ_PREV_INSTALLDIR_MACHINE AND OCPQ_INSTALLED_EXE) AND ((OCPQ_PREV_DUAL_PURPOSE_USER AND OCPQ_INSTALLED_EXE) OR (OCPQ_NSIS_UNINSTALL AND NOT OCPQ_PREV_INSTALLDIR_USER))]]>
             </Custom>
-            <Custom Action="OcpqStayPerUserAllUsers" Sequence="23">MSIINSTALLPERUSER = 1</Custom>
-            <Custom Action="OcpqKeepNoDesktopShortcut" Sequence="24">OCPQ_PREV_DESKTOP_SHORTCUT = "0"</Custom>
-            <Custom Action="OcpqLockScope" Sequence="28">
-                <![CDATA[OCPQ_NSIS_UNINSTALL OR OCPQ_PREV_INSTALLDIR_USER OR OCPQ_PREV_INSTALLDIR_MACHINE OR WIX_UPGRADE_DETECTED]]>
+            <Custom Action="OcpqStayPerUserAllUsers" Sequence="23">NOT Installed AND MSIINSTALLPERUSER = 1</Custom>
+            <Custom Action="OcpqUseUserInstallDir" Sequence="26">NOT Installed AND WIX_UPGRADE_DETECTED AND MSIINSTALLPERUSER = 1 AND OCPQ_PREV_INSTALLDIR_USER</Custom>
+            <Custom Action="OcpqUseMachineInstallDir" Sequence="27">NOT Installed AND WIX_UPGRADE_DETECTED AND NOT MSIINSTALLPERUSER AND OCPQ_PREV_INSTALLDIR_MACHINE</Custom>
+            <Custom Action="OcpqUseLegacyMachineInstallDir" Sequence="28">
+                <![CDATA[NOT Installed AND WIX_UPGRADE_DETECTED AND NOT MSIINSTALLPERUSER AND NOT OCPQ_PREV_INSTALLDIR_MACHINE AND OCPQ_PREV_INSTALLDIR_USER AND NOT OCPQ_PREV_DUAL_PURPOSE_USER]]>
             </Custom>
-            <Custom Action="OcpqShowPerUserScope" Sequence="29">MSIINSTALLPERUSER = 1</Custom>
+            <Custom Action="OcpqKeepNoDesktopShortcut" Sequence="29">WIX_UPGRADE_DETECTED AND OCPQ_PREV_DESKTOP_SHORTCUT = "0"</Custom>
+            <Custom Action="OcpqLockScope" Sequence="30">
+                <![CDATA[OCPQ_NSIS_UNINSTALL OR WIX_UPGRADE_DETECTED]]>
+            </Custom>
+            <Custom Action="OcpqShowPerUserScope" Sequence="31">MSIINSTALLPERUSER = 1</Custom>
         </InstallUISequence>
         <InstallExecuteSequence>
             <AppSearch Sequence="20" />
             <Custom Action="OcpqNsisInstallDir" Sequence="21">
-                <![CDATA[OCPQ_NSIS_UNINSTALL AND OCPQ_NSIS_INSTALLDIR AND NOT OCPQ_PREV_INSTALLDIR_USER AND NOT OCPQ_PREV_INSTALLDIR_MACHINE]]>
+                <![CDATA[NOT Installed AND OCPQ_NSIS_UNINSTALL AND OCPQ_NSIS_INSTALLDIR AND NOT OCPQ_PREV_INSTALLDIR_USER AND NOT OCPQ_PREV_INSTALLDIR_MACHINE]]>
+            </Custom>
+            <!-- No OcpqStayPerUser here: the context is fixed before this sequence starts, so
+                 setting ALLUSERS again would make a per-user install write a per-machine
+                 script (error 1925). Installs without UI need MSIINSTALLPERUSER=1 on the command line. -->
+            <Custom Action="OcpqUseUserInstallDir" Sequence="26">NOT Installed AND WIX_UPGRADE_DETECTED AND MSIINSTALLPERUSER = 1 AND OCPQ_PREV_INSTALLDIR_USER</Custom>
+            <Custom Action="OcpqUseMachineInstallDir" Sequence="27">NOT Installed AND WIX_UPGRADE_DETECTED AND NOT MSIINSTALLPERUSER AND OCPQ_PREV_INSTALLDIR_MACHINE</Custom>
+            <Custom Action="OcpqUseLegacyMachineInstallDir" Sequence="28">
+                <![CDATA[NOT Installed AND WIX_UPGRADE_DETECTED AND NOT MSIINSTALLPERUSER AND NOT OCPQ_PREV_INSTALLDIR_MACHINE AND OCPQ_PREV_INSTALLDIR_USER AND NOT OCPQ_PREV_DUAL_PURPOSE_USER]]>
             </Custom>
             <!-- Not when the options dialog was shown: the checkbox there wins -->
-            <Custom Action="OcpqKeepNoDesktopShortcut" Sequence="24">OCPQ_PREV_DESKTOP_SHORTCUT = "0" AND NOT OCPQ_OPTIONS_SHOWN</Custom>
-            <Custom Action="OcpqUserProgramsFolder" Sequence="26" />
-            <Custom Action="OcpqSaveNoDesktopShortcut" Sequence="27">NOT OCPQ_DESKTOP_SHORTCUT</Custom>
+            <Custom Action="OcpqKeepNoDesktopShortcut" Sequence="29">WIX_UPGRADE_DETECTED AND OCPQ_PREV_DESKTOP_SHORTCUT = "0" AND NOT OCPQ_OPTIONS_SHOWN</Custom>
+            <Custom Action="OcpqUserProgramsFolder" Sequence="31" />
+            <Custom Action="OcpqSaveNoDesktopShortcut" Sequence="32">NOT OCPQ_DESKTOP_SHORTCUT</Custom>
         </InstallExecuteSequence>
+
+        <!-- A major upgrade cannot cross contexts; never block maintenance or uninstall. -->
+        <Condition Message="OCPQ is already installed for all users. Uninstall it before changing to a per-user install.">
+            <![CDATA[Installed OR NOT MSIINSTALLPERUSER OR NOT OCPQ_PREV_INSTALLDIR_USER OR OCPQ_PREV_DUAL_PURPOSE_USER OR NOT OCPQ_INSTALLED_EXE]]>
+        </Condition>
 
         <!-- OCPQ: Options for the options dialog below -->
         <Property Id="OCPQ_SCOPE" Value="perMachine" />

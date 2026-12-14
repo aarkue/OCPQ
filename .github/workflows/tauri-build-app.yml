@@ -109,6 +109,7 @@ jobs:
         run: |
           pnpm tauri build ${{ matrix.args }}
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          ./src-tauri/windows/make-per-user-msi.ps1 (Get-ChildItem "../target/release/bundle/msi/*.msi" | Select-Object -First 1).FullName
           New-Item -ItemType Directory -Force "../signing/unsigned-msi" | Out-Null
           Copy-Item "../target/release/bundle/msi/*.msi" "../signing/unsigned-msi/"
 
@@ -142,11 +143,12 @@ jobs:
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
         run: |
           Copy-Item "../signing/signed-msi/*.msi" "../target/release/bundle/msi/" -Force
-          $msi = Get-ChildItem "../target/release/bundle/msi/*.msi" | Select-Object -First 1
           $version = (Get-Content "src-tauri/tauri.conf.json" -Raw | ConvertFrom-Json).version
-          Remove-Item "$($msi.FullName).sig" -ErrorAction SilentlyContinue
-          pnpm tauri signer sign --app-version $version $msi.FullName
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          foreach ($msi in Get-ChildItem "../target/release/bundle/msi/*.msi") {
+            Remove-Item "$($msi.FullName).sig" -ErrorAction SilentlyContinue
+            pnpm tauri signer sign --app-version $version $msi.FullName
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          }
 
       - name: Build the app
         uses: tauri-apps/tauri-action@v0.5.22
@@ -173,4 +175,22 @@ jobs:
           tauriScript: ${{ matrix.platform == 'windows-latest' && 'node -e 0' || '' }}
           args: ${{ matrix.args }}
           includeUpdaterJson: true
-          
+
+      # Updaters of NSIS installs look for "windows-x86_64-nsis" first and run the MSI without
+      # MSIINSTALLPERUSER, so they get the copy that installs per-user by default.
+      - name: Add the per-user MSI for NSIS installs to latest.json (Windows)
+        if: matrix.platform == 'windows-latest'
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          $tag = "${{ github.ref_name }}"
+          $repo = "${{ github.repository }}"
+          $msi = Get-ChildItem "../target/release/bundle/msi/*_per-user.msi" | Select-Object -First 1
+          gh release upload $tag $msi.FullName --repo $repo --clobber
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          gh release download $tag --pattern latest.json --dir ../signing --repo $repo --clobber
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          node -e "const fs = require('fs'); const [file, url, sig] = process.argv.slice(1); const json = JSON.parse(fs.readFileSync(file, 'utf8')); json.platforms['windows-x86_64-nsis'] = { signature: fs.readFileSync(sig, 'utf8').trim(), url }; fs.writeFileSync(file, JSON.stringify(json, null, 2));" ../signing/latest.json "https://github.com/$repo/releases/download/$tag/$($msi.Name)" "$($msi.FullName).sig"
+          gh release upload $tag ../signing/latest.json --repo $repo --clobber
+
