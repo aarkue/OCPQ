@@ -6,6 +6,11 @@
 
 ocpq_core::use_mimalloc!();
 
+// A shipped app can't assume the user has a matching libduckdb. `dev` is set by tauri-build for
+// `tauri dev` (also with --release), and unset for `tauri build`.
+#[cfg(all(not(dev), not(feature = "duckdb-bundled")))]
+compile_error!("`tauri build` needs `--features duckdb-bundled` (statically linked DuckDB)");
+
 use std::str::FromStr;
 use std::sync::{Arc, Mutex, RwLock};
 
@@ -362,6 +367,47 @@ fn forward_touchpad_pinch(window: tauri::WebviewWindow) {
     });
 }
 
+#[derive(serde::Serialize)]
+struct LlmResponse {
+    status: u16,
+    body: String,
+}
+
+/// A request of the blueprint assistant to a language model provider, for providers that refuse
+/// requests from the webview (no CORS headers). Only `https` and `http` on localhost are allowed.
+#[tauri::command]
+async fn llm_request(
+    url: String,
+    method: String,
+    headers: std::collections::HashMap<String, String>,
+    body: Option<String>,
+) -> Result<LlmResponse, String> {
+    let parsed = reqwest::Url::parse(&url).map_err(|e| e.to_string())?;
+    let loopback = matches!(parsed.host_str(), Some("localhost" | "127.0.0.1" | "[::1]"));
+    if parsed.scheme() != "https" && !(parsed.scheme() == "http" && loopback) {
+        return Err(format!("Refusing to call {url}: only https, or http on localhost"));
+    }
+    if rustls::crypto::CryptoProvider::get_default().is_none() {
+        let _ = rustls::crypto::ring::default_provider().install_default();
+    }
+    let client = reqwest::Client::builder().build().map_err(|e| e.to_string())?;
+    let mut request = match method.as_str() {
+        "GET" => client.get(parsed),
+        "POST" => client.post(parsed),
+        other => return Err(format!("Unsupported method {other}")),
+    };
+    for (k, v) in &headers {
+        request = request.header(k, v);
+    }
+    if let Some(body) = body {
+        request = request.body(body);
+    }
+    let response = request.send().await.map_err(|e| e.to_string())?;
+    let status = response.status().as_u16();
+    let body = response.text().await.map_err(|e| e.to_string())?;
+    Ok(LlmResponse { status, body })
+}
+
 fn main() {
     // The wdio plugins install a `log` logger of their own, so they have to come after
     // `tauri_plugin_log`, which panics if anything claimed the global logger first.
@@ -435,6 +481,7 @@ fn main() {
             hpc_login,
             hpc_start,
             hpc_job_status,
+            llm_request,
         ])
         .build(tauri::generate_context!())
         .expect("error while running tauri application")

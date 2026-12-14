@@ -37,6 +37,11 @@ url = "2.5.2"
 tauri-plugin-process = "2"
 tauri-plugin-log = "2"
 log = "0.4.27"
+# For `llm_request`. The same TLS setup as the updater.
+reqwest = { version = "0.13", default-features = false, features = ["rustls-no-provider"] }
+rustls = { version = "0.23", default-features = false, features = ["ring"] }
+# Not used directly: `duckdb-bundled` statically links the DuckDB that process_mining uses.
+duckdb = { version = "1", optional = true, default-features = false }
 
 [dependencies.tauri-plugin-wdio]
 version = "1"
@@ -51,6 +56,8 @@ optional = true
 # If you use cargo directly instead of tauri's cli you can use this feature flag to switch between tauri's `dev` and `build` modes.
 # DO NOT REMOVE!!
 custom-protocol = ["tauri/custom-protocol"]
+# Release builds must set this (`tauri build --features duckdb-bundled`), see main.rs.
+duckdb-bundled = ["dep:duckdb", "duckdb/bundled"]
 # Embeds a WebDriver server so the e2e suite can drive the real app. Opt-in and never enabled for a
 # release build: it exposes an HTTP automation endpoint and needs `withGlobalTauri`. Build the test
 # binary with `--features wdio --config src-tauri/tauri.conf.test.json`.

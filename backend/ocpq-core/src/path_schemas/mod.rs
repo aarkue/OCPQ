@@ -235,6 +235,7 @@ pub fn discover_path_schemas(
             .allowed_types
             .as_ref()
             .map(|types| types.iter().map(PathTypeRef::to_ps).collect()),
+        max_schemas: ps::DEFAULT_MAX_SCHEMAS,
         params: ps::PathConnectionParams {
             temporal: map_temporal(options.temporal, options.bounded_seconds),
             selection: map_selection(options.selection),
@@ -344,7 +345,9 @@ pub fn enumerate_path_schemas(
         options.max_length,
         false,
         allowed.as_ref(),
+        ps::DEFAULT_MAX_SCHEMAS,
     )
+    .schemas
     .iter()
     .enumerate()
     .map(|(i, s)| {
@@ -453,8 +456,9 @@ pub fn schema_detail(
         options.max_length,
         false,
         allowed.as_ref(),
+        ps::DEFAULT_MAX_SCHEMAS,
     );
-    let sch = schemas.get(options.schema_index)?;
+    let sch = schemas.schemas.get(options.schema_index)?;
 
     let params = ps::PathConnectionParams {
         temporal: map_temporal(options.temporal, options.bounded_seconds),
@@ -467,7 +471,7 @@ pub fn schema_detail(
     let sources = ps::get_entities_of_type(ocel, &resolved.source);
     let total_sources = sources.len();
     let total_targets = ps::get_entities_of_type(ocel, &resolved.target).len();
-    let result = ps::find_connections_with_sources(ocel, &resolved, &sources, &params);
+    let result = ps::find_connections(ocel, &resolved, &params);
     let stats = ps::schema_stats(&result.connections, total_sources, total_targets);
 
     let throughput_seconds: Vec<f64> = result

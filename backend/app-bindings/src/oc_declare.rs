@@ -6,7 +6,7 @@ use process_mining::bindings::register_binding;
 use process_mining::core::event_data::object_centric::linked_ocel::SlimLinkedOCEL;
 use process_mining::core::process_models::object_centric::oc_declare::OCDeclareArc;
 use process_mining::discovery::object_centric::oc_declare::{
-    discover_behavior_constraints, project_oc_arcs, OCDeclareDiscoveryOptions,
+    discover_oc_declare, project_oc_arcs, OCDeclareDiscoveryOptions,
     OCDeclareReductionMode,
 };
 use std::collections::HashSet;
@@ -17,7 +17,7 @@ pub fn oc_declare_discover(
     ocel: &SlimLinkedOCEL,
     #[bind(default)] options: OCDeclareDiscoveryOptions,
 ) -> Vec<OCDeclareArc> {
-    discover_behavior_constraints(ocel, options)
+    discover_oc_declare(ocel, options)
 }
 
 /// Violated fraction of each arc (0.0 = fully satisfied, 1.0 = never). Not upstream's

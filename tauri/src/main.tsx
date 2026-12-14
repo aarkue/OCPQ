@@ -1,6 +1,7 @@
 import "$/globals.css";
 import "$/index.css";
 import "@r4pm/components/ui/styles.css";
+import { invoke } from "@tauri-apps/api/core";
 import { check } from "@tauri-apps/plugin-updater";
 import React from "react";
 import ReactDOM from "react-dom/client";
@@ -14,7 +15,26 @@ import { MainRouterProvider } from "$/router";
 const backend = {
 	...createBackendProvider(createTauriBackend()),
 	"check-for-updates": () => check(),
+	"llm-fetch": llmFetch,
 };
+
+/** Sends a request of the blueprint assistant through `llm_request`. The answer arrives in one
+ *  piece, and Stop only stops waiting for it. */
+async function llmFetch(input: RequestInfo | URL, init?: RequestInit): Promise<Response> {
+	const signal = init?.signal;
+	const call = invoke<{ status: number; body: string }>("llm_request", {
+		url: String(input),
+		method: init?.method ?? "GET",
+		headers: (init?.headers ?? {}) as Record<string, string>,
+		body: typeof init?.body === "string" ? init.body : undefined,
+	});
+	const aborted = new Promise<never>((_, reject) => {
+		if (signal?.aborted) reject(new DOMException("Aborted", "AbortError"));
+		signal?.addEventListener("abort", () => reject(new DOMException("Aborted", "AbortError")));
+	});
+	const r = await Promise.race([call, aborted]);
+	return new Response(r.body, { status: r.status });
+}
 
 installPinchBridge();
 

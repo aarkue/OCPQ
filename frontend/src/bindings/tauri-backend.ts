@@ -130,10 +130,10 @@ export function createTauriBackend(): BackendContext {
 		async onDragDrop(f: (event: DragDropEvent) => unknown) {
 			const unlisteners = await Promise.all([
 				listen<{ paths: string[] }>("tauri://drag-enter", (p) =>
-					f({ type: "enter", path: p.paths[0] }),
+					f({ type: "enter", paths: p.paths }),
 				),
 				listen<{ paths: string[] }>("tauri://drag-drop", (p) =>
-					f({ type: "drop", path: p.paths[0] }),
+					f({ type: "drop", paths: p.paths }),
 				),
 				listen<unknown>("tauri://drag-leave", () => f({ type: "leave" })),
 			]);

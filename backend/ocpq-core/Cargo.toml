@@ -54,11 +54,11 @@ ocel-bundle = ["process_mining/ocel-bundle"]
 ocel-bundle-parquet = ["ocel-bundle", "process_mining/ocel-bundle-parquet"]
 # File-backed extraction sources (SQLite, CSV, Parquet). Buildable for wasm32.
 extraction-dbcon = ["process_mining/extraction-dbcon"]
-# DuckDB has no wasm32 build, so it is opt-in like PostgreSQL. Statically linked (`-bundled`):
-# this ships in the installed desktop/webserver binaries, which can't assume a user has libduckdb.
+# DuckDB has no wasm32 build, so it is opt-in (like PostgreSQL).
+# DuckDB is also dynamically linked: dev builds get a prebuilt libduckdb via `DUCKDB_DOWNLOAD_LIB` (.cargo/config.toml) instead of compiling it.
 extraction-dbcon-duckdb = [
     "extraction-dbcon",
-    "process_mining/extraction-dbcon-duckdb-bundled",
+    "process_mining/extraction-dbcon-duckdb",
 ]
 # Adds PostgreSQL, which pulls `sqlx`. Native targets only.
 extraction-dbcon-postgres = [

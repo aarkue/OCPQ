@@ -15,8 +15,8 @@ importers:
         specifier: ^4.6.0
         version: 4.7.0(monaco-editor@0.50.0)(react-dom@18.3.1(react@18.3.1))(react@18.3.1)
       '@r4pm/components':
-        specifier: ^0.4.0
-        version: 0.4.0(@types/react-dom@18.3.7(@types/react@18.3.31))(@types/react@18.3.31)(plotly.js@3.7.0(mapbox-gl@1.13.3))(react-dom@18.3.1(react@18.3.1))(react@18.3.1)
+        specifier: ^0.5.2
+        version: 0.5.2(@types/react-dom@18.3.7(@types/react@18.3.31))(@types/react@18.3.31)(plotly.js@3.7.0(mapbox-gl@1.13.3))(react-dom@18.3.1(react@18.3.1))(react@18.3.1)
       '@radix-ui/react-accordion':
         specifier: ^1.2.12
         version: 1.2.20(@types/react-dom@18.3.7(@types/react@18.3.31))(@types/react@18.3.31)(react-dom@18.3.1(react@18.3.1))(react@18.3.1)
@@ -603,8 +603,8 @@ packages:
   '@plotly/regl@2.1.2':
     resolution: {integrity: sha512-Mdk+vUACbQvjd0m/1JJjOOafmkp/EpmHjISsopEz5Av44CBq7rPC05HHNbYGKVyNUF2zmEoBS/TT0pd0SPFFyw==}
 
-  '@r4pm/components@0.4.0':
-    resolution: {integrity: sha512-khvTLNy4H1AblBQ580dhSsrDEjnExY+M3eRznYoRU3Oj676dOVZ7wLg2juFawcbFcCjfSSZgx2Yl1fVwhziQew==}
+  '@r4pm/components@0.5.2':
+    resolution: {integrity: sha512-LCVGVV2/YE/MyBVyZL3bW6PUUakE6vqEiyv7XJtg+1I/7LeNJoF+IOQgKCbGULYHs+xhkVUtvzGv6jNmoQR8Sw==}
     peerDependencies:
       react: '>=18'
       react-dom: '>=18'
@@ -3713,7 +3713,7 @@ snapshots:
 
   '@plotly/regl@2.1.2': {}
 
-  '@r4pm/components@0.4.0(@types/react-dom@18.3.7(@types/react@18.3.31))(@types/react@18.3.31)(plotly.js@3.7.0(mapbox-gl@1.13.3))(react-dom@18.3.1(react@18.3.1))(react@18.3.1)':
+  '@r4pm/components@0.5.2(@types/react-dom@18.3.7(@types/react@18.3.31))(@types/react@18.3.31)(plotly.js@3.7.0(mapbox-gl@1.13.3))(react-dom@18.3.1(react@18.3.1))(react@18.3.1)':
     dependencies:
       '@radix-ui/themes': 3.3.0(@types/react-dom@18.3.7(@types/react@18.3.31))(@types/react@18.3.31)(react-dom@18.3.1(react@18.3.1))(react@18.3.1)
       '@tanstack/react-virtual': 3.14.10(react-dom@18.3.1(react@18.3.1))(react@18.3.1)

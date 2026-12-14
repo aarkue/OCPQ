@@ -32,8 +32,8 @@ describe("BackendProviderContext binding ids", () => {
 	it("finds both sides", () => {
 		expect(generated.size).toBeGreaterThan(100);
 		expect(used.length).toBeGreaterThan(20);
-		expect(generated.has("app_bindings::ocel::ocel_info")).toBe(true);
-		expect(used).toContain("app_bindings::ocel::ocel_info");
+		expect(generated.has("app_bindings::ocel_info")).toBe(true);
+		expect(used).toContain("app_bindings::ocel_info");
 	});
 
 	// A renamed or removed binding is a compile error only where the adapter's `call` is typed;

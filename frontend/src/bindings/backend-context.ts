@@ -55,9 +55,9 @@ export type FileFilter = { name: string; extensions: string[] };
 
 /** A native drag/drop event over the app window. */
 export type DragDropEvent =
-	| { type: "enter"; path: string }
+	| { type: "enter"; paths: string[] }
 	| { type: "leave" }
-	| { type: "drop"; path: string };
+	| { type: "drop"; paths: string[] };
 
 export type UpdateProgress =
 	| { event: "Started"; data: { contentLength?: number } }

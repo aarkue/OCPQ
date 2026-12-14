@@ -1,4 +1,7 @@
 [env]
+# For non-bundled DuckDB (dev builds): fetch the prebuilt libduckdb matching the crate version into
+# target/duckdb-download. Ignored by `duckdb-bundled` builds.
+DUCKDB_DOWNLOAD_LIB = "1"
 TS_RS_EXPORT_DIR = { value = "frontend/src/types/generated", relative = true }
 
 # `getrandom` 0.3 has no default backend on `wasm32-unknown-unknown`; the browser one has to be

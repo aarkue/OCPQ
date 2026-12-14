@@ -90,18 +90,18 @@ describe("ocel/info", () => {
 	it("returns the info when the listing shows the log", async () => {
 		const fake = makeFake({
 			objects: [{ id: OCEL_ID, kind: "SlimLinkedOCEL" }],
-			bindings: { "app_bindings::ocel::ocel_info": () => OCEL_INFO },
+			bindings: { "app_bindings::ocel_info": () => OCEL_INFO },
 		});
 		const provider = createBackendProvider(fake.backend);
 
 		await expect(provider["ocel/info"]()).resolves.toEqual(OCEL_INFO);
-		expect(fake.calls.map((c) => c.id)).toContain("app_bindings::ocel::ocel_info");
+		expect(fake.calls.map((c) => c.id)).toContain("app_bindings::ocel_info");
 	});
 
 	it("passes the fixed OCEL handle, so it asks about the log the rest of the UI uses", async () => {
 		const fake = makeFake({
 			objects: [{ id: OCEL_ID, kind: "SlimLinkedOCEL" }],
-			bindings: { "app_bindings::ocel::ocel_info": () => OCEL_INFO },
+			bindings: { "app_bindings::ocel_info": () => OCEL_INFO },
 		});
 		await createBackendProvider(fake.backend)["ocel/info"]();
 		expect(fake.calls[0].args).toEqual({ ocel: OCEL_ID });
@@ -124,19 +124,19 @@ describe("ocel/upload-from-xes", () => {
 	// The engine reads `xes` into the object-centric kinds itself, so this is one import with no
 	// scratch handle or intermediates to leak.
 	it("imports the file straight into the fixed OCEL id and returns its info", async () => {
-		const fake = makeFake({ bindings: { "app_bindings::ocel::ocel_info": () => OCEL_INFO } });
+		const fake = makeFake({ bindings: { "app_bindings::ocel_info": () => OCEL_INFO } });
 		const provider = createBackendProvider(fake.backend);
 
 		await expect(
 			provider["ocel/upload-from-xes"]?.(new File(["<log/>"], "log.xes")),
 		).resolves.toEqual(OCEL_INFO);
 		expect(fake.loaded).toEqual([`${OCEL_ID}:xes`]);
-		expect(fake.calls.map((c) => c.id)).toEqual(["app_bindings::ocel::ocel_info"]);
+		expect(fake.calls.map((c) => c.id)).toEqual(["app_bindings::ocel_info"]);
 		expect(fake.unloaded).toEqual([]);
 	});
 
 	it("keeps the compression suffix, so a gzipped log is not read as plain xml", async () => {
-		const fake = makeFake({ bindings: { "app_bindings::ocel::ocel_info": () => OCEL_INFO } });
+		const fake = makeFake({ bindings: { "app_bindings::ocel_info": () => OCEL_INFO } });
 		await createBackendProvider(fake.backend)["ocel/upload-from-xes"]?.(
 			new File(["<log/>"], "log.xes.gz"),
 		);
@@ -150,8 +150,8 @@ describe("ocel/check-constraints-box", () => {
 	it("names the stored evaluation through the binding's own argument", async () => {
 		const fake = makeFake({
 			bindings: {
-				"app_bindings::query::check_constraints_box": () => "eval",
-				"app_bindings::query::eval_summary": () => ({ nodeSummaries: [] }),
+				"app_bindings::check_constraints_box": () => "eval",
+				"app_bindings::eval_summary": () => ({ nodeSummaries: [] }),
 			},
 		});
 
@@ -166,10 +166,9 @@ describe("ocel/check-constraints-box", () => {
 		let version = 0;
 		const fake = makeFake({
 			bindings: {
-				"app_bindings::query::check_constraints_box": (args) =>
-					(args as { output_id: string }).output_id,
-				"app_bindings::query::eval_summary": () => ({ nodeSummaries: [], evalVersion: ++version }),
-				"app_bindings::query::eval_results_page": () => ({ rows: [] }),
+				"app_bindings::check_constraints_box": (args) => (args as { output_id: string }).output_id,
+				"app_bindings::eval_summary": () => ({ nodeSummaries: [], evalVersion: ++version }),
+				"app_bindings::eval_results_page": () => ({ rows: [] }),
 			},
 		});
 		const provider = createBackendProvider(fake.backend);
@@ -178,25 +177,21 @@ describe("ocel/check-constraints-box", () => {
 		await provider["ocel/eval-results/page"]({ evalVersion: a.evalVersion } as never);
 		await provider["ocel/eval-results/page"]({ evalVersion: b.evalVersion } as never);
 		expect(
-			fake.calls
-				.filter((c) => c.id === "app_bindings::query::eval_results_page")
-				.map((c) => c.args.eval),
+			fake.calls.filter((c) => c.id === "app_bindings::eval_results_page").map((c) => c.args.eval),
 		).toEqual(["eval-q0", "eval-q1"]);
 	});
 });
 
 describe("data-extraction/execute", () => {
 	const SCRATCH = "extraction-scratch";
-	const LOCEL_NEW = "process_mining::bindings::slim_ocel_bindings::locel_new";
-	const RUN = "process_mining::bindings::extraction_dbcon_bindings::extraction_run";
+	const RUN = "process_mining::extraction_run";
 
-	// `extraction_run` fills its `ocel` argument in place and rejects a non-empty log, so a fresh
-	// one has to be minted before the run, but under a scratch id, so the loaded log is only
-	// replaced by a run that actually finished.
+	// `extraction_run` stores its log under `output_id`. That is a scratch id, so the loaded log is
+	// only replaced by a run that actually finished.
 	it("runs into a scratch log and renames it onto the fixed id on success", async () => {
 		const report = { object_types: [], event_types: [] };
 		const fake = makeFake({
-			bindings: { [LOCEL_NEW]: () => SCRATCH, [RUN]: () => report },
+			bindings: { [RUN]: () => report },
 		});
 
 		const result = await createBackendProvider(fake.backend)["data-extraction/execute"](
@@ -205,10 +200,9 @@ describe("data-extraction/execute", () => {
 		);
 
 		expect(result).toEqual({ report });
-		expect(fake.calls.map((c) => c.id)).toEqual([LOCEL_NEW, RUN]);
-		expect(fake.calls[0].args).toEqual({ output_id: SCRATCH });
-		expect(fake.calls[1].args).toMatchObject({
-			ocel: SCRATCH,
+		expect(fake.calls.map((c) => c.id)).toEqual([RUN]);
+		expect(fake.calls[0].args).toMatchObject({
+			output_id: SCRATCH,
 			connections: { src: "sqlite:///x.sqlite" },
 		});
 		expect(fake.renamed).toEqual([[SCRATCH, OCEL_ID]]);
@@ -219,7 +213,6 @@ describe("data-extraction/execute", () => {
 	it("leaves the loaded log alone and drops the scratch when the run fails", async () => {
 		const fake = makeFake({
 			bindings: {
-				[LOCEL_NEW]: () => SCRATCH,
 				[RUN]: () => {
 					throw new Error("table not found");
 				},
@@ -238,7 +231,6 @@ describe("data-extraction/execute", () => {
 	it("reports the run's error even when the scratch cannot be unloaded", async () => {
 		const fake = makeFake({
 			bindings: {
-				[LOCEL_NEW]: () => SCRATCH,
 				[RUN]: () => {
 					throw new Error("table not found");
 				},
@@ -252,15 +244,22 @@ describe("data-extraction/execute", () => {
 			createBackendProvider(fake.backend)["data-extraction/execute"]({} as never, {}),
 		).rejects.toThrow("table not found");
 	});
+});
 
-	it("does not run the blueprint when minting the scratch log fails", async () => {
-		const fake = makeFake({ bindings: { [RUN]: () => ({}) } });
+describe("data-extraction/report", () => {
+	it("returns the report and drops the log, leaving the loaded one alone", async () => {
+		const report = { object_types: [], event_types: [] };
+		const fake = makeFake({ bindings: { "process_mining::extraction_run": () => report } });
 
-		await expect(
-			createBackendProvider(fake.backend)["data-extraction/execute"]({} as never, {}),
-		).rejects.toThrow();
-		expect(fake.calls.map((c) => c.id)).not.toContain(RUN);
+		const result = await createBackendProvider(fake.backend)["data-extraction/report"](
+			{} as never,
+			{},
+		);
+
+		expect(result).toEqual(report);
+		expect(fake.calls[0].args).toMatchObject({ output_id: "extraction-report" });
 		expect(fake.renamed).toEqual([]);
+		expect(fake.unloaded).toEqual(["extraction-report"]);
 	});
 });
 
@@ -278,7 +277,7 @@ describe("optional provider keys", () => {
 		half.backend.listLocalItems = async () => ["a.json"];
 		expect(createBackendProvider(half.backend)["ocel/available"]).toBeUndefined();
 
-		const full = makeFake({ bindings: { "app_bindings::ocel::ocel_info": () => OCEL_INFO } });
+		const full = makeFake({ bindings: { "app_bindings::ocel_info": () => OCEL_INFO } });
 		full.backend.listLocalItems = async () => ["a.json"];
 		full.backend.loadLocalItem = async (id) => {
 			full.loaded.push(id);
@@ -287,7 +286,7 @@ describe("optional provider keys", () => {
 	});
 
 	it("loads a local log under the fixed id and answers with its info", async () => {
-		const fake = makeFake({ bindings: { "app_bindings::ocel::ocel_info": () => OCEL_INFO } });
+		const fake = makeFake({ bindings: { "app_bindings::ocel_info": () => OCEL_INFO } });
 		fake.backend.listLocalItems = async () => ["a.json"];
 		fake.backend.loadLocalItem = async (id, _kind, name) => {
 			fake.loaded.push(`${id}:${name}`);
@@ -313,7 +312,7 @@ describe("optional provider keys", () => {
 
 	// A picked `.xes` goes through the same OCEL-kind path as every other file the picker offers.
 	it("loads a picked xes path the same way as any other log", async () => {
-		const fake = makeFake({ bindings: { "app_bindings::ocel::ocel_info": () => OCEL_INFO } });
+		const fake = makeFake({ bindings: { "app_bindings::ocel_info": () => OCEL_INFO } });
 		fake.backend.loadItemPath = async (id, kind, path) => {
 			fake.loaded.push(`${id}:${kind}:${path}`);
 		};
@@ -326,8 +325,8 @@ describe("optional provider keys", () => {
 			`${OCEL_ID}:SlimLinkedOCEL:/logs/b.json`,
 		]);
 		expect(fake.calls.map((c) => c.id)).toEqual([
-			"app_bindings::ocel::ocel_info",
-			"app_bindings::ocel::ocel_info",
+			"app_bindings::ocel_info",
+			"app_bindings::ocel_info",
 		]);
 	});
 });
@@ -338,7 +337,7 @@ describe("ocel/eval-results/page", () => {
 	it("translates a stale-version error into the sentinel the table matches on", async () => {
 		const fake = makeFake({
 			bindings: {
-				"app_bindings::query::eval_results_page": () => {
+				"app_bindings::eval_results_page": () => {
 					throw new Error("evaluation is out of date: stale eval_version 3 != 4");
 				},
 			},
@@ -352,7 +351,7 @@ describe("ocel/eval-results/page", () => {
 	it("passes any other error through unchanged", async () => {
 		const fake = makeFake({
 			bindings: {
-				"app_bindings::query::eval_results_page": () => {
+				"app_bindings::eval_results_page": () => {
 					throw new Error("no such object: eval");
 				},
 			},
@@ -369,7 +368,7 @@ describe("ocel/export-filter-box", () => {
 	// so the handle it yields is exported as-is with no follow-up link call.
 	it("exports the handle the binding yields, with no second call", async () => {
 		const fake = makeFake({
-			bindings: { "app_bindings::query::export_filter_box": () => "filtered" },
+			bindings: { "app_bindings::export_filter_box": () => "filtered" },
 		});
 		fake.backend.exportObject = async (name, format) =>
 			new TextEncoder().encode(`${name}:${format}`);
@@ -379,13 +378,13 @@ describe("ocel/export-filter-box", () => {
 			"JSON",
 		);
 		expect(await blob?.text()).toBe("filtered:json");
-		expect(fake.calls.map((c) => c.id)).toEqual(["app_bindings::query::export_filter_box"]);
+		expect(fake.calls.map((c) => c.id)).toEqual(["app_bindings::export_filter_box"]);
 		expect(fake.unloaded).toEqual(["filtered"]);
 	});
 
 	it("unloads the filtered log even when the export throws", async () => {
 		const fake = makeFake({
-			bindings: { "app_bindings::query::export_filter_box": () => "filtered" },
+			bindings: { "app_bindings::export_filter_box": () => "filtered" },
 		});
 		fake.backend.exportObject = async () => {
 			throw new Error("export failed");

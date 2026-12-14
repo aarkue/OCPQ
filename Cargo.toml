@@ -24,7 +24,7 @@ default-members = [
 ]
 
 [workspace.dependencies]
-process_mining = { git = "https://github.com/aarkue/rust4pm.git", branch = "feat/inductive-miner", features = [
+process_mining = { git = "https://github.com/aarkue/rust4pm.git", rev = "058b7567e405ef653622e955f33a7be49be453ff", features = [
     "bindings",
     "extraction-blueprint",
     "visualization",

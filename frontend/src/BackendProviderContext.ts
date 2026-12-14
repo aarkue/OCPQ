@@ -11,6 +11,7 @@ import type { BackendContext, UpdateInfo } from "./bindings/backend-context";
 import type {
 	AutoDiscoverConstraintsRequest as BindingAutoDiscoverRequest,
 	Blueprint as BindingBlueprint,
+	BindingBoxTree as BindingBoxTreeArg,
 	ExtractionCatalog as BindingCatalog,
 	EvalPageRequest as BindingEvalPageRequest,
 	OCDeclareDiscoveryOptions as BindingOCDeclareDiscoveryOptions,
@@ -150,7 +151,10 @@ export type BackendProvider = {
 	// Register drag/drop listener, returns unregister function
 	"drag-drop-listener"?: (
 		f: (
-			args: { type: "enter"; path: string } | { type: "leave" } | { type: "drop"; path: string },
+			args:
+				| { type: "enter"; paths: string[] }
+				| { type: "leave" }
+				| { type: "drop"; paths: string[] },
 		) => unknown,
 	) => Promise<() => unknown>;
 	"ocel/get-initial-files"?: () => Promise<string[]>;
@@ -158,6 +162,9 @@ export type BackendProvider = {
 	"pick-file"?: (filters?: { name: string; extensions: string[] }[]) => Promise<string | null>;
 	"oc-declare/template-string": (arcs: OCDeclareArc[]) => Promise<string>;
 	"check-for-updates"?: () => Promise<UpdateInfo | null>;
+	/** Replaces `fetch` for the blueprint assistant's requests to a language model provider. The
+	 *  desktop app sends them natively, since some providers refuse requests from web pages. */
+	"llm-fetch"?: typeof fetch;
 	restart?: () => Promise<void>;
 	"get-version"?: () => Promise<string>;
 	"ocel/discover-oc-declare": (
@@ -203,6 +210,11 @@ export type BackendProvider = {
 		blueprint: ExtractionBlueprint,
 		connections: ExtractionConnections,
 	) => Promise<ExecuteExtractionResponse>;
+	/** Run a blueprint for its report only. The current log stays loaded. */
+	"data-extraction/report": (
+		blueprint: ExtractionBlueprint,
+		connections: ExtractionConnections,
+	) => Promise<ExtractionReport>;
 };
 
 export async function warnForNoBackendProvider<T>(): Promise<T> {
@@ -250,6 +262,7 @@ export const ErrorBackendContext: BackendProvider = {
 	"data-extraction/table-preview": warnForNoBackendProvider,
 	"data-extraction/validate": warnForNoBackendProvider,
 	"data-extraction/execute": warnForNoBackendProvider,
+	"data-extraction/report": warnForNoBackendProvider,
 };
 
 export const BackendProviderContext = createContext<BackendProvider>(ErrorBackendContext);
@@ -266,6 +279,9 @@ const OCEL_KIND = "SlimLinkedOCEL";
 
 /** Where an extraction run builds its log, so a failed run cannot destroy the loaded one. */
 const EXTRACTION_SCRATCH_ID = "extraction-scratch";
+
+/** Where a run for the report only builds its log, which is discarded afterwards. */
+const EXTRACTION_REPORT_ID = "extraction-report";
 
 /** Registry handle of an evaluation without a slot, and the prefix of slotted ones. Each slot holds
  *  its latest evaluation, so results of different queries stay pageable side by side. */
@@ -305,7 +321,7 @@ export function createBackendProvider(backend: BackendContext): BackendProvider 
 	};
 
 	const info = async (): Promise<OCELInfo> =>
-		twin(await call("app_bindings::ocel::ocel_info", { ocel: OCEL }));
+		twin(await call("app_bindings::ocel_info", { ocel: OCEL }));
 
 	const loadFile = async (file: File, format: string): Promise<OCELInfo> => {
 		const bytes = new Uint8Array(await file.arrayBuffer());
@@ -317,15 +333,15 @@ export function createBackendProvider(backend: BackendContext): BackendProvider 
 	// registers all the same.
 	const callAny = call as unknown as (id: string, args: unknown) => Promise<unknown>;
 	const provider: BackendProvider = {
-		viz: { call: (fn, args) => callAny(`process_mining::visualization::bindings::${fn}`, args) },
+		viz: { call: (fn, args) => callAny(`process_mining::${fn}`, args) },
 		"ocel/info": () => ifLoaded(info),
 		"ocel/stats": () =>
 			ifLoaded(async () =>
-				twin<OCELTypeStats>(await call("app_bindings::ocel::ocel_stats", { ocel: OCEL })),
+				twin<OCELTypeStats>(await call("app_bindings::ocel_stats", { ocel: OCEL })),
 			),
 		"ocel/attribute-stats": async (scope, type, attribute) =>
 			twin(
-				await call("app_bindings::ocel::ocel_attribute_stats", {
+				await call("app_bindings::ocel_attribute_stats", {
 					ocel: OCEL,
 					scope,
 					type_name: type,
@@ -333,20 +349,20 @@ export function createBackendProvider(backend: BackendContext): BackendProvider 
 				}),
 			),
 		"ocel/sample-ids": async (limit) =>
-			twin(await call("app_bindings::ocel::ocel_sample_ids", { ocel: OCEL, limit })),
+			twin(await call("app_bindings::ocel_sample_ids", { ocel: OCEL, limit })),
 		"ocel/unload": () => backend.unloadObject(OCEL_ID),
 		"ocel/upload": (file) => loadFile(file, ocelUploadFormat(file.name)),
 		"ocel/upload-from-xes": (file) => loadFile(file, file.name.endsWith(".gz") ? "xes.gz" : "xes"),
 		"ocel/check-constraints-box": async (tree, measurePerformance, slot) => {
 			const handleId = slot === undefined ? EVAL_ID : `${EVAL_ID}-${slot}`;
-			const evaluation = await call("app_bindings::query::check_constraints_box", {
+			const evaluation = await call("app_bindings::check_constraints_box", {
 				ocel: OCEL,
-				tree: twin(tree),
+				tree: twin<BindingBoxTreeArg>(tree),
 				measure_performance: measurePerformance,
 				output_id: handleId,
 			});
 			const summary = twin<EvaluateBoxTreeSummary>(
-				await call("app_bindings::query::eval_summary", { ocel: OCEL, eval: evaluation }),
+				await call("app_bindings::eval_summary", { ocel: OCEL, eval: evaluation }),
 			);
 			// The backend overwrote this handle and answers reads of its older versions as stale.
 			for (const [version, handle] of evalHandleByVersion) {
@@ -358,7 +374,7 @@ export function createBackendProvider(backend: BackendContext): BackendProvider 
 		"ocel/eval-results/page": async (req) => {
 			try {
 				return twin(
-					await call("app_bindings::query::eval_results_page", {
+					await call("app_bindings::eval_results_page", {
 						ocel: OCEL,
 						eval: evalHandleFor(req.evalVersion) as EvaluateBoxTreeResultHandle,
 						request: twin<BindingEvalPageRequest>(req),
@@ -375,9 +391,9 @@ export function createBackendProvider(backend: BackendContext): BackendProvider 
 			return new Blob([bytes as BlobPart], { type: MIME[format] });
 		},
 		"ocel/export-filter-box": async (tree, format) => {
-			const handle = await call("app_bindings::query::export_filter_box", {
+			const handle = await call("app_bindings::export_filter_box", {
 				ocel: OCEL,
-				tree: twin(tree),
+				tree: twin<BindingBoxTreeArg>(tree),
 			});
 			try {
 				const bytes = await backend.exportObject(handle, EXPORT_FORMAT[format]);
@@ -388,7 +404,7 @@ export function createBackendProvider(backend: BackendContext): BackendProvider 
 		},
 		"ocel/discover-constraints": async (options) =>
 			twin(
-				await call("app_bindings::query::discover_constraints", {
+				await call("app_bindings::discover_constraints", {
 					ocel: OCEL,
 					options: twin<BindingAutoDiscoverRequest>(options),
 				}),
@@ -403,7 +419,7 @@ export function createBackendProvider(backend: BackendContext): BackendProvider 
 			return new Blob([bytes as BlobPart], { type: TABLE_MIME[options.format] });
 		},
 		"ocel/graph": async (options) => {
-			const graph = await call("app_bindings::ocel::ocel_graph", {
+			const graph = await call("app_bindings::ocel_graph", {
 				ocel: OCEL,
 				options: twin<BindingOCELGraphOptions>(options),
 			});
@@ -413,23 +429,23 @@ export function createBackendProvider(backend: BackendContext): BackendProvider 
 			return twin(graph);
 		},
 		"ocel/path-schemas/type-graph": async () =>
-			twin(await call("app_bindings::path_schemas::ocpq_path_schema_type_graph", { ocel: OCEL })),
+			twin(await call("app_bindings::ocpq_path_schema_type_graph", { ocel: OCEL })),
 		"ocel/path-schemas/enumerate": async (options) =>
 			twin(
-				await call("app_bindings::path_schemas::ocpq_path_schema_enumerate", {
+				await call("app_bindings::ocpq_path_schema_enumerate", {
 					ocel: OCEL,
 					options: twin<BindingPathEnumerateOptions>(options),
 				}),
 			),
 		"ocel/path-schemas/discover": async (options) =>
 			twin(
-				await call("app_bindings::path_schemas::ocpq_path_schema_discover", {
+				await call("app_bindings::ocpq_path_schema_discover", {
 					ocel: OCEL,
 					options: twin<BindingPathSchemaOptions>(options),
 				}),
 			),
 		"ocel/path-schemas/schema-detail": async (options) => {
-			const detail = await call("app_bindings::path_schemas::ocpq_path_schema_detail", {
+			const detail = await call("app_bindings::ocpq_path_schema_detail", {
 				ocel: OCEL,
 				options: twin<BindingPathSchemaDetailOptions>(options),
 			});
@@ -439,7 +455,7 @@ export function createBackendProvider(backend: BackendContext): BackendProvider 
 			return twin(detail);
 		},
 		"ocel/get-object": async (specifier) => {
-			const res = await call("app_bindings::ocel::ocel_get_object", {
+			const res = await call("app_bindings::ocel_get_object", {
 				ocel: OCEL,
 				specifier,
 			});
@@ -449,17 +465,17 @@ export function createBackendProvider(backend: BackendContext): BackendProvider 
 			return twin(res);
 		},
 		"ocel/get-event": async (specifier) => {
-			const res = await call("app_bindings::ocel::ocel_get_event", { ocel: OCEL, specifier });
+			const res = await call("app_bindings::ocel_get_event", { ocel: OCEL, specifier });
 			if (res === null) {
 				throw new Error("Event not found");
 			}
 			return twin(res);
 		},
 		"ocel/search-elements": async (query, limit) =>
-			twin(await call("app_bindings::ocel::ocel_search_elements", { ocel: OCEL, query, limit })),
+			twin(await call("app_bindings::ocel_search_elements", { ocel: OCEL, query, limit })),
 		"ocel/element-relations": async (type, id, limit) =>
 			twin(
-				await call("app_bindings::ocel::ocel_element_relations", {
+				await call("app_bindings::ocel_element_relations", {
 					ocel: OCEL,
 					is_object: type === "object",
 					id,
@@ -485,63 +501,55 @@ export function createBackendProvider(backend: BackendContext): BackendProvider 
 			await backend.saveBytes(bytes, fileName, blob.type === "" ? undefined : blob.type);
 		},
 		"ocel/create-db-query": async (req) =>
-			await call("app_bindings::query::create_db_query", { input: twin(req) }),
+			await call("app_bindings::create_db_query", { input: twin(req) }),
 		"oc-declare/template-string": async (arcs) =>
-			await call("app_bindings::oc_declare::oc_declare_template_string", { arcs: twin(arcs) }),
+			await call("app_bindings::oc_declare_template_string", { arcs: twin(arcs) }),
 		"ocel/discover-oc-declare": async (options) =>
 			twin(
-				await call("app_bindings::oc_declare::oc_declare_discover", {
+				await call("app_bindings::oc_declare_discover", {
 					ocel: OCEL,
 					options: twin<BindingOCDeclareDiscoveryOptions>(options),
 				}),
 			),
 		"ocel/evaluate-oc-declare-arcs": async (arcs) =>
-			await call("app_bindings::oc_declare::oc_declare_evaluate_arcs", {
+			await call("app_bindings::oc_declare_evaluate_arcs", {
 				ocel: OCEL,
 				arcs: twin(arcs),
 			}),
 		"ocel/project-oc-declare-arcs": async (arcs, activities) =>
 			twin(
-				await call("app_bindings::oc_declare::oc_declare_project_arcs", {
+				await call("app_bindings::oc_declare_project_arcs", {
 					arcs: twin(arcs),
 					activities,
 				}),
 			),
 		"ocel/get-activity-statistics": async (activity) =>
 			twin(
-				await call("app_bindings::oc_declare::oc_declare_activity_statistics", {
+				await call("app_bindings::oc_declare_activity_statistics", {
 					ocel: OCEL,
 					activity,
 				}),
 			),
 		"ocel/get-oc-declare-edge-statistics": async (edge) =>
 			twin(
-				await call("app_bindings::oc_declare::oc_declare_edge_statistics", {
+				await call("app_bindings::oc_declare_edge_statistics", {
 					ocel: OCEL,
 					arc: twin(edge),
 				}),
 			),
 		"data-extraction/connection-kinds": async () =>
-			(await call(
-				"process_mining::bindings::extraction_dbcon_bindings::extraction_connection_kinds",
-				{},
-			)) as string[],
+			(await call("process_mining::extraction_connection_kinds", {})) as string[],
 		"data-extraction/discover-catalog": async (connections) =>
-			twin(
-				await call(
-					"process_mining::bindings::extraction_dbcon_bindings::extraction_discover_catalog",
-					{ connections },
-				),
-			),
+			twin(await call("process_mining::extraction_discover_catalog", { connections })),
 		"data-extraction/column-domain": async (connections, sourceId, table, column) =>
-			await call("process_mining::bindings::extraction_dbcon_bindings::extraction_column_domain", {
+			await call("process_mining::extraction_column_domain", {
 				connections,
 				source_id: sourceId,
 				table,
 				column,
 			}),
 		"data-extraction/table-preview": async (connections, sourceId, table, limit) =>
-			await call("process_mining::bindings::extraction_dbcon_bindings::extraction_table_preview", {
+			await call("process_mining::extraction_table_preview", {
 				connections,
 				source_id: sourceId,
 				table,
@@ -549,29 +557,38 @@ export function createBackendProvider(backend: BackendContext): BackendProvider 
 			}),
 		"data-extraction/validate": async (blueprint, catalog) =>
 			twin(
-				await call("process_mining::bindings::extraction_bindings::extraction_validate", {
+				await call("process_mining::extraction_validate", {
 					blueprint: twin<BindingBlueprint>(blueprint),
 					catalog: twin<BindingCatalog>(catalog),
 				}),
 			),
 		"data-extraction/execute": async (blueprint, connections) => {
 			// Run into a scratch id, not OCEL_ID: a failed run must not overwrite the current log.
-			const scratch = await call("process_mining::bindings::slim_ocel_bindings::locel_new", {
-				output_id: EXTRACTION_SCRATCH_ID,
-			});
 			let report: unknown;
 			try {
-				report = await call("process_mining::bindings::extraction_dbcon_bindings::extraction_run", {
-					ocel: scratch,
+				report = await call("process_mining::extraction_run", {
+					output_id: EXTRACTION_SCRATCH_ID,
 					blueprint: twin<BindingBlueprint>(blueprint),
 					connections,
 				});
 			} catch (e) {
-				await backend.unloadObject(scratch).catch(() => undefined);
+				await backend.unloadObject(EXTRACTION_SCRATCH_ID).catch(() => undefined);
 				throw e;
 			}
-			await backend.renameObject(scratch, OCEL_ID);
+			await backend.renameObject(EXTRACTION_SCRATCH_ID, OCEL_ID);
 			return { report: twin<ExtractionReport>(report) };
+		},
+		"data-extraction/report": async (blueprint, connections) => {
+			try {
+				const report = await call("process_mining::extraction_run", {
+					output_id: EXTRACTION_REPORT_ID,
+					blueprint: twin<BindingBlueprint>(blueprint),
+					connections,
+				});
+				return twin<ExtractionReport>(report);
+			} finally {
+				await backend.unloadObject(EXTRACTION_REPORT_ID).catch(() => undefined);
+			}
 		},
 	};
 

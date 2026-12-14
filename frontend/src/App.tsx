@@ -206,8 +206,9 @@ function InnerApp({ children }: { children?: React.ReactNode }) {
 			const isOnBlueprintEditor = locationRef.current.pathname.startsWith("/data-extraction/");
 
 			if (e.type === "enter") {
-				const isCsv = e.path.endsWith(".csv");
-				const isSqlite = e.path.endsWith(".sqlite") || e.path.endsWith(".db");
+				const path = e.paths[0] ?? "";
+				const isCsv = path.endsWith(".csv");
+				const isSqlite = path.endsWith(".sqlite") || path.endsWith(".db");
 				const routeAsDataSource = (isCsv || isSqlite) && isOnBlueprintEditor;
 
 				if (routeAsDataSource) {
@@ -223,15 +224,15 @@ function InnerApp({ children }: { children?: React.ReactNode }) {
 						},
 					);
 				} else {
-					const isZip = e.path.endsWith(".zip");
+					const isZip = path.endsWith(".zip");
 					const isOcel =
-						e.path.endsWith(".json") || e.path.endsWith(".xml") || isSqlite || isCsv || isZip;
-					const isXes = e.path.endsWith(".xes") || e.path.endsWith(".xes.gz");
+						path.endsWith(".json") || path.endsWith(".xml") || isSqlite || isCsv || isZip;
+					const isXes = path.endsWith(".xes") || path.endsWith(".xes.gz");
 
 					if (isOcel || isXes) {
-						const Icon = e.path.endsWith(".json")
+						const Icon = path.endsWith(".json")
 							? BsFiletypeJson
-							: e.path.endsWith(".xml")
+							: path.endsWith(".xml")
 								? BsFiletypeXml
 								: isSqlite
 									? BsFiletypeSql
@@ -257,20 +258,28 @@ function InnerApp({ children }: { children?: React.ReactNode }) {
 			}
 
 			if (e.type === "drop") {
-				const isCsv = e.path.endsWith(".csv");
-				const isSqlite = e.path.endsWith(".sqlite") || e.path.endsWith(".db");
-				const routeAsDataSource = (isCsv || isSqlite) && isOnBlueprintEditor;
+				const sourceType = (path: string) =>
+					path.endsWith(".csv")
+						? "csv"
+						: path.endsWith(".sqlite") || path.endsWith(".db")
+							? "sqlite"
+							: undefined;
+				// Every dropped data source joins the open blueprint; a log is loaded one at a time.
+				const sources = isOnBlueprintEditor ? e.paths.filter((path) => sourceType(path)) : [];
+				const path = e.paths[0];
 
-				if (routeAsDataSource) {
-					window.dispatchEvent(
-						new CustomEvent("data-source-file-drop", {
-							detail: { path: e.path, type: isCsv ? "csv" : "sqlite" },
-						}),
-					);
-				} else {
+				if (sources.length > 0) {
+					for (const source of sources) {
+						window.dispatchEvent(
+							new CustomEvent("data-source-file-drop", {
+								detail: { path: source, type: sourceType(source) },
+							}),
+						);
+					}
+				} else if (path !== undefined) {
 					setLoading(true);
 					toast
-						.promise(backend["ocel/picker"]!(e.path), {
+						.promise(backend["ocel/picker"]!(path), {
 							loading: "Loading OCEL2...",
 							success: "Imported OCEL2",
 							error: (e) => `Failed to load OCEL2\n${String(e)}`,

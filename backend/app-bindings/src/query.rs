@@ -178,7 +178,7 @@ mod tests {
     fn evaluate(state: &AppState) -> String {
         invoke(
             state,
-            "app_bindings::query::check_constraints_box",
+            "app_bindings::check_constraints_box",
             json!({ "ocel": "ocel", "tree": tree() }),
         )
         .expect("evaluation succeeds")
@@ -195,7 +195,7 @@ mod tests {
     ) -> Result<Value, String> {
         invoke(
             state,
-            "app_bindings::query::eval_results_page",
+            "app_bindings::eval_results_page",
             json!({
                 "ocel": "ocel",
                 "eval": handle,
@@ -226,7 +226,7 @@ mod tests {
 
         let summary = invoke(
             &state,
-            "app_bindings::query::eval_summary",
+            "app_bindings::eval_summary",
             json!({ "ocel": "ocel", "eval": handle }),
         )
         .expect("summary");
@@ -263,7 +263,7 @@ mod tests {
         let version_of = |handle: &str| {
             invoke(
                 &state,
-                "app_bindings::query::eval_summary",
+                "app_bindings::eval_summary",
                 json!({ "ocel": "ocel", "eval": handle }),
             )
             .expect("summary")["evalVersion"]
@@ -284,7 +284,7 @@ mod tests {
         let state = state();
         let err = invoke(
             &state,
-            "app_bindings::query::eval_summary",
+            "app_bindings::eval_summary",
             json!({ "eval": "res_nope" }),
         )
         .expect_err("unknown handle");

@@ -61,6 +61,7 @@ export default function DataExtractionEditor({
 						return path ?? undefined;
 					}
 				: undefined,
+			onReport: (blueprint, conns) => backend["data-extraction/report"](blueprint, conns),
 			onRun: async (blueprint, conns) => {
 				const { report } = await backend["data-extraction/execute"](blueprint, conns);
 				// The run replaced the backend's loaded OCEL; drop every cached view of the old one.
@@ -70,6 +71,7 @@ export default function DataExtractionEditor({
 		}),
 		[backend, invalidateOcel, connectionKindAvailability],
 	);
+	const assist = useMemo(() => ({ fetch: backend["llm-fetch"] }), [backend]);
 
 	return (
 		<R4pmIsland className="w-full h-full">
@@ -79,6 +81,7 @@ export default function DataExtractionEditor({
 				connections={connections}
 				onConnectionsChange={onConnectionsChange}
 				callbacks={callbacks}
+				assist={assist}
 			/>
 		</R4pmIsland>
 	);

@@ -4,7 +4,7 @@
   "type": "module",
   "scripts": {
     "test": "pnpm test:order-management && pnpm test:p2p",
-    "build:app": "cd ../tauri && pnpm tauri build --no-bundle --features wdio --config src-tauri/tauri.conf.test.json; git checkout -- src-tauri/gen/schemas",
+    "build:app": "cd ../tauri && pnpm tauri build --no-bundle --features wdio,duckdb-bundled --config src-tauri/tauri.conf.test.json; git checkout -- src-tauri/gen/schemas",
     "test:order-management": "xvfb-run -a -s '-screen 0 1600x1200x24' wdio run wdio.tauri.conf.ts",
     "test:p2p": "xvfb-run -a -s '-screen 0 1600x1200x24' wdio run wdio.p2p.conf.ts"
   },

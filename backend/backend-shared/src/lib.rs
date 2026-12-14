@@ -913,7 +913,7 @@ mod artifact_store_tests {
         assert!(!bytes.is_empty());
     }
 
-    const LOCEL_NEW: &str = "process_mining::bindings::slim_ocel_bindings::locel_new";
+    const LOCEL_NEW: &str = "process_mining::locel_new";
 
     fn handle(bytes: &[u8]) -> String {
         serde_json::from_slice(bytes).expect("a handle id")

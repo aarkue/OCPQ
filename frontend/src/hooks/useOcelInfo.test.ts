@@ -17,7 +17,7 @@ function backendWith({
 		kind: "http",
 		ready: async () => undefined,
 		callBinding: (async (id: string) => {
-			if (id === "app_bindings::ocel::ocel_info") return await (info ?? (async () => ({})))();
+			if (id === "app_bindings::ocel_info") return await (info ?? (async () => ({})))();
 			throw new Error(`unexpected binding ${id}`);
 		}) as unknown as BackendContext["callBinding"],
 		listObjects: objects,
